@@ -10,10 +10,10 @@ function arcGeo() {
   for (let i = 0; i <= 24; i++) {
     const v = i / 24,
       theta = (v - 0.5) * 1.74,
-      w = Math.pow(Math.max(0, sin(v * PI)), 0.62) * 0.052;
+      w = Math.pow(Math.max(0, sin(v * PI)), 0.62) * 0.016;
     for (const s of [-1, 1]) {
-      const r = 0.55 + s * w;
-      pts.push(r * sin(theta), -0.142 * v, -r * cos(theta));
+      const r = 0.395 + s * w;
+      pts.push(r * sin(theta), -0.071 * v, -r * cos(theta));
     }
     if (i < 24) {
       const n = i * 2;
@@ -40,12 +40,12 @@ export class Flair {
         depthWrite: false,
       }));
     for (let i = -1; i <= 1; i++) {
-      const o = mesh(swipe, geo, arc, 0, i * 0.071, 0);
-      o.rotation.set(-0.02 - 0.012 * i, i * 0.16, i * 0.041);
+      const o = mesh(swipe, geo, arc, 0, i * 0.024, 0);
+      o.rotation.set(-0.02 - 0.012 * i, i * 0.08, i * 0.025);
       o.scale.setScalar(0.89 + 0.073 * i);
     }
     this.waves = [];
-    const ring = new T.RingGeometry(0.91, 1, 34, 1, -0.64, 1.28);
+    const ring = new T.RingGeometry(0.961, 1, 31, 1, -0.64, 1.28);
     for (let i = 0; i < 6; i++) {
       const m = new T.MeshBasicMaterial({
         color: 0xffe69b,
@@ -130,9 +130,9 @@ export class Flair {
     this.swipe.visible = playing && c.swipe > 0;
     if (this.swipe.visible) {
       let p = 1 - c.swipe / 0.38;
-      this.swipe.position.set(c.x, c.y + 0.311, c.z);
-      this.swipe.rotation.set(0.12 - 0.27 * p, c.angle + 0.96 - 2.06 * p, -0.15 + 0.35 * p, 'YXZ');
-      this.arc.opacity = Math.pow(sin(p * PI), 1.36) * 0.89;
+      this.swipe.position.set(c.x, c.y + 0.182, c.z);
+      this.swipe.rotation.set(0.074 - 0.29 * p, c.angle + 0.82 - 1.82 * p, -0.15 + 0.35 * p, 'YXZ');
+      this.arc.opacity = Math.pow(sin(p * PI), 2.36) * 0.51;
     }
     this.waves.forEach((o, i) => {
       const s = i % 2 ? -1 : 1;
@@ -143,8 +143,8 @@ export class Flair {
       o.position.set(c.x - 0.264 * sin(c.angle), c.y + 0.31, c.z - 0.264 * cos(c.angle));
       o.quaternion.copy(cam.quaternion);
       o.rotateZ(s < 0 ? PI - 0.21 : 0.21);
-      o.scale.setScalar(0.136 + u * 0.431);
-      o.material.opacity = sin(u * PI) * 0.74;
+      o.scale.setScalar(0.127 + u * 0.309);
+      o.material.opacity = sin(u * PI) * 0.32;
     });
     const cam = this.g.camera;
     const acc = (loud ? 1 : amount) * (game.phase === 'playing' ? 1 : 0);
@@ -164,10 +164,10 @@ export class Flair {
       o.quaternion.copy(cam.quaternion);
       o.rotateZ(Math.atan2(dy, dx) + PI);
       o.scale.set(half * len * cam.aspect * (menu ? 0.83 : 1.34), half * w * (loud ? 2.1 : 1), 1);
-      o.material.opacity = sin(v * PI) * (menu ? 0.15 : acc * (loud ? 0.77 : 0.34));
+      o.material.opacity = sin(v * PI) * (menu ? 0.059 : acc * (loud ? 0.284 : 0.137));
       o.material.color.setHex(loud ? 0xffbe4a : 0xffeddb);
     }
-    if (playing && c.ground && c.speed > 3.2 && t - this.last > 0.076) {
+    if (playing && c.ground && (c.travel ?? c.speed) > 3.2 && t - this.last > 0.076) {
       this.last = t;
       this.step(c);
     }

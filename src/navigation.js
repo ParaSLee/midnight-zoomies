@@ -2,17 +2,36 @@ import { bounds, solids, touches } from './level.js';
 import { clamp, dist } from './math.js';
 
 // A small fixed grid lets the owner go round furniture and through doors.
-const step = 0.25,
-  ox = -4.5,
-  oz = -10.25,
-  w = 84,
-  h = 85;
-const clear = new Uint8Array(w * h);
+const step = 0.25;
+let ox, oz, w, h, clear, obstacles, active;
 const point = (k) => ({ x: ox + (k % w) * step, z: oz + Math.floor(k / w) * step });
-const obstacles = solids.filter((b) => b.h > 0.27 || b.wall);
-for (let k = 0; k < clear.length; k++) {
-  const p = point(k);
-  if (!obstacles.some((b) => touches(p, b, 0.265))) clear[k] = 1;
+function ensureGrid() {
+  if (active === solids) return;
+  active = solids;
+  ox = Math.ceil(bounds.xmin / step) * step;
+  oz = Math.ceil(bounds.zmin / step) * step;
+  w = Math.ceil((bounds.xmax - ox) / step);
+  h = Math.ceil((bounds.zmax - oz) / step);
+  clear = new Uint8Array(w * h);
+  obstacles = solids.filter((b) => b.h > 0.27 || b.wall);
+  for (let k = 0; k < clear.length; k++) {
+    const p = point(k);
+    if (!obstacles.some((b) => touches(p, b, 0.265))) clear[k] = 1;
+  }
+  // There can be small isolated gaps behind chairs. Never aim at a cell that
+  // belongs to a disconnected island when following a cat on furniture.
+  const seed = nearest({ x: 0, z: 5.15 });
+  const queue = [seed];
+  clear[seed] = 2;
+  for (let i = 0; i < queue.length; i++) {
+    const k = queue[i];
+    for (const n of [k + 1, k - 1, k + w, k - w])
+      if (clear[n] === 1) {
+        queue.push(n);
+        clear[n] = 2;
+      }
+  }
+  for (let i = 0; i < clear.length; i++) clear[i] = clear[i] === 2 ? 1 : 0;
 }
 function nearest(p) {
   const i = clamp(Math.round((p.x - ox) / step), 0, w - 1),
@@ -35,7 +54,11 @@ function nearest(p) {
     }
   return v;
 }
-export function visible(a, b, r = 0.01, obstaclesToCheck = obstacles) {
+export function visible(a, b, r = 0.01, obstaclesToCheck) {
+  if (!obstaclesToCheck) {
+    ensureGrid();
+    obstaclesToCheck = obstacles;
+  }
   const d = dist(a, b),
     steps = Math.ceil(d / 0.139);
   for (let i = 1; i < steps; i++) {
@@ -46,6 +69,7 @@ export function visible(a, b, r = 0.01, obstaclesToCheck = obstacles) {
   return true;
 }
 export function pathfind(start, end) {
+  ensureGrid();
   const a = nearest(start),
     b = nearest(end);
   if (a === b) return [point(b)];
@@ -74,7 +98,7 @@ export function pathfind(start, end) {
   const pts = [];
   for (let i = 0; i < path.length; ) {
     let j = path.length - 1;
-    const prev = pts.at(-1) || start;
+    const prev = pts[pts.length - 1] || start;
     while (j > i && !visible(prev, path[j], 0.248)) j--;
     pts.push(path[j]);
     i = j + 1;

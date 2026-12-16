@@ -3,11 +3,12 @@ import { bundle } from './build.mjs';
 const port = Number(process.env.PORT || 4173);
 createServer(async (req, res) => {
   try {
-    if (!['/', '/index.html'].includes(new URL(req.url, 'http://localhost').pathname)) {
+    const route = new URL(req.url, 'http://localhost').pathname;
+    if (!['/', '/index.html', '/lite.html'].includes(route)) {
       res.writeHead(404).end();
       return;
     }
-    const html = await bundle(true);
+    const html = await bundle(true, route === '/lite.html');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).end(html);
   } catch (err) {
     console.error(err);

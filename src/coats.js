@@ -1,0 +1,38 @@
+export const coats = [
+  {
+    name: '汤圆',
+    breed: '奶牛猫',
+    color: 0xf85745,
+    ink: '#ff705e',
+    eyes: '#b7cb66',
+    base: '#fff5de',
+    fur: '#282734',
+  },
+  {
+    name: '年糕',
+    breed: '橘猫',
+    color: 0x4dd3bf,
+    ink: '#54dfcc',
+    eyes: '#9dd3a7',
+    base: '#fff1d1',
+    fur: '#e69146',
+  },
+  {
+    name: '芝麻',
+    breed: '狸花猫',
+    color: 0xffbb3d,
+    ink: '#ffbf46',
+    eyes: '#e7bd54',
+    base: '#e4d4b9',
+    fur: '#716154',
+  },
+  {
+    name: '煤球',
+    breed: '燕尾服猫',
+    color: 0x9570fa,
+    ink: '#ac8aff',
+    eyes: '#f2cb55',
+    base: '#fff5de',
+    fur: '#242635',
+  },
+];

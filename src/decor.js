@@ -1,4 +1,7 @@
 import * as T from 'three';
+import { texture } from './rig.js';
+import prints from './assets/prints.webp';
+import { furnish, woodGrain, upholstery } from './furnishings.js';
 import { group, mesh, box, oval, cyl, tube, rod, plane, lathe } from './mesh.js';
 import { TAU, PI, sin, cos, pick, rng } from './math.js';
 import * as tex from './textures.js';
@@ -7,18 +10,26 @@ export const hpi = PI * 0.5;
 export class Decor {
   constructor(g) {
     this.g = g;
+    // Spend the available detail on large contours. The fine bevel on a
+    // switch or a book spine is well below a pixel on smaller displays.
+    this.small = g.lightweight || g.compact;
+    this.trim = g.lightweight ? 0.009 : 0.0047;
     this.r = rng(572001);
     this.vmat = {};
     const gmat = (k, opts) => (this.vmat[k] = g.material({ vertexColors: true, ...opts }));
     gmat('plain', {});
-    gmat('fabric', { type: 'CLOTH', gloss: 0.015 });
-    gmat('wood', { tex: tex.wood(), rep: [1, 1], gloss: 0.16 });
+    gmat('drape', { type: 'CLOTH', tex: upholstery(), side: T.DoubleSide, rep: [2.1, 2.9], gloss: 0.014 });
+    gmat('paper', { type: 'CLOTH', side: T.DoubleSide, emission: 0.29, gloss: 0.021 });
+    gmat('fabric', { type: 'CLOTH', gloss: 0.015, tex: upholstery(), rep: [2.71, 2.71] });
+    gmat('wood', { type: 'TIMBER', tex: woodGrain(), rep: [0.66, 0.79], gloss: 0.146 });
     gmat('metal', { type: 'BRUSHED', gloss: 0.85 });
     gmat('tile', { gloss: 0.44 });
     gmat('glow', { type: 'FLAT', emission: 1.38 });
     gmat('plaster', { type: 'PLASTER WALL', tex: tex.plaster(), rep: [1.6, 1.6], gloss: 0.02 });
+    gmat('shade', { type: 'FLAT PARCHMENT', emission: 1.31 });
+    gmat('bulb', { type: 'FLAT OPAL', emission: 1.38 });
     gmat('leaf', { side: T.DoubleSide, gloss: 0.16 });
-    this.paintings = [0, 1, 2, 3, 4, 5].map((k) => g.material({ tex: tex.painting(k), gloss: 0.09 }));
+    this.prints = g.material({ tex: texture(prints), gloss: 0.136, emission: 0.043 });
     this.bookColors = [
       0x30405d, 0xb04739, 0xe5cda4, 0x51746b, 0xd6a138, 0x283141, 0xd88651, 0xcc625c, 0x7593ac, 0x699599,
     ];
@@ -29,34 +40,66 @@ export class Decor {
     return o;
   }
   b(p, c, x, y, z, w, h, d, r = 0, m = 'plain', seg = 1) {
+    if (this.small) {
+      if (r < this.trim) r = 0;
+      else if (r < 0.038) seg = 1;
+      else seg = Math.min(2, seg);
+    }
     return this.obj(box(p, this.vmat[m], x, y, z, w, h, d, r, seg), c);
   }
   c(p, col, x, y, z, rt, rb, h, m = 'plain', seg = 18, open = false) {
+    if (this.small) seg = Math.min(seg, Math.max(rt, rb) < 0.072 ? 12 : 22);
     return this.obj(cyl(p, this.vmat[m], x, y, z, rt, rb, h, seg, open), col);
   }
   o(p, col, x, y, z, w, h, d, m = 'plain', seg = 14) {
+    if (this.small) seg = Math.min(seg, Math.max(w, h, d) < 0.12 ? 9 : 14);
     return this.obj(oval(p, this.vmat[m], x, y, z, w, h, d, seg), col);
   }
   rod(p, c, a, b, r, r2 = r, m = 'plain', s = 8) {
+    if (this.small && Math.max(r, r2) < 0.04) s = Math.min(s, 6);
     return this.obj(rod(p, this.vmat[m], a, b, r, r2, s), c);
   }
   tube(p, c, a, r, m = 'plain', s = 6, n = 10) {
+    if (this.small && r < 0.02) s = Math.min(s, 5);
     return this.obj(tube(p, this.vmat[m], a, r, s, n), c);
   }
   lathe(p, c, x, y, z, points, m = 'plain', s = 22) {
+    if (this.small) s = Math.min(18, s);
     return this.obj(lathe(p, this.vmat[m], x, y, z, points, s), c);
   }
   lamp(x, y, z, color = 0xffb660, strength = 2.68, radius = 4.3) {
     this.lights.push({ x, y, z, color, strength, radius });
     return this.g.light(x, y, z, color, strength, radius);
   }
+  // Use the same atlas for family photos, prints and the art classroom.
+  // Crop to the mount's aspect ratio, leaving a gutter for anisotropic mips.
+  print(parent, id, x, y, z, w, h, tilt = 0) {
+    const q = plane(parent, this.prints, x, y, z, w, h, tilt);
+    const uv = q.geometry.attributes.uv;
+    const sx = Math.min(1, w / h),
+      sy = Math.min(1, h / w);
+    const focus = [
+      0.752, 0.55, 0.582, 0.668, 0.5, 0.42, 0.676, 0.623, 0.48, 0.511, 0.512, 0.57, 0.5, 0.5, 0.5, 0.5,
+    ][id];
+    for (let i = 0; i < uv.count; i++) {
+      const u = (id % 4) + focus * (1 - sx) + sx * (0.037 + 0.926 * uv.getX(i));
+      const v = Math.floor(id / 4) + 0.5 + sy * (0.5 - uv.getY(i)) * 0.926;
+      uv.setXY(i, u * 0.25, v * 0.25);
+    }
+    return q;
+  }
   frame(p, x, y, z, ry, w, h, id = 0) {
-    const a = group(p, x, y, z, ry),
-      m = Math.min(h, w) * 0.044;
-    this.b(a, 0x593721, 0, 0, 0, w, h, 0.062, 0.014, 'wood');
-    this.b(a, 0xe0ad61, 0, 0, 0.029, w - m, h - m, 0.01, 0, 'metal');
-    this.b(a, 0xffe7ca, 0, 0, 0.037, w - m * 2, h - m * 2, 0.011);
-    plane(a, this.paintings[id % this.paintings.length], 0, 0, 0.045, w - m * 4, h - m * 4);
+    const a = group(p, x, y, z, ry);
+    const wood = id < 4 ? 0x52301d : id % 3 === 0 ? 0x292b2c : id % 2 === 0 ? 0x885135 : 0xc08d58;
+    const bevel = Math.min(h, w) * (id < 4 ? 0.034 : 0.027);
+    const mount = bevel * (id < 4 ? 2.97 : id >= 8 && id <= 11 ? 1.31 : 2.37);
+    this.b(a, wood, 0, 0, 0, w, h, 0.063, 0.009, 'wood');
+    this.b(a, 0xece5d8, 0, 0, 0.031, w - 2 * bevel, h - 2 * bevel, 0.007);
+    for (const side of [-1, 1]) {
+      this.b(a, wood, side * (w - bevel) * 0.5, 0, 0.031, bevel, h, 0.021, 0.003, 'wood');
+      this.b(a, wood, 0, side * (h - bevel) * 0.5, 0.031, w - 2 * bevel, bevel, 0.021, 0.003, 'wood');
+    }
+    this.print(a, id, 0, 0, 0.036, w - 2 * mount, h - 2 * mount);
     return a;
   }
   shade(p, x, y, z, h, scale = 1) {
@@ -84,7 +127,7 @@ export class Decor {
     }
     this.c(a, 0x7f5131, 0, ht * 0.5, 0, 0.018, 0.018, ht, 'metal');
     this.c(a, 0xf3bc60, 0, ht - 0.18, 0, 0.048, 0.035, 0.056, 'metal');
-    this.c(a, 0xffe6bb, 0, ht, 0, 0.184, 0.248, 0.32, 'glow', 32);
+    this.c(a, 0xffe6bb, 0, ht, 0, 0.184, 0.248, 0.32, 'shade', 32);
     for (let s of [-1, 1])
       this.c(a, 0xe7b877, 0, ht + 0.16 * s, 0, 0.22 - 0.032 * s, 0.22 - 0.032 * s, 0.012, 'plain', 32);
     for (let j = 0; j < 24; j++) {
@@ -106,7 +149,7 @@ export class Decor {
   wallLamp(p, x, y, z, ry) {
     const a = group(p, x, y, z, ry);
     this.b(a, 0x563525, 0, 0, 0, 0.16, 0.51, 0.095, 0.025, 'wood');
-    this.c(a, 0xffdc95, 0, 0, 0.12, 0.096, 0.096, 0.32, 'glow', 20);
+    this.c(a, 0xffdc95, 0, 0, 0.12, 0.096, 0.096, 0.32, 'shade', 20);
     for (let s of [-1, 1]) this.c(a, 0xbd8847, 0, s * 0.168, 0.12, 0.106, 0.106, 0.042, 'metal');
     this.g.glow(a, 0xffbb61, 0, 0, 0.2, 2.1, 0.58);
     this.lamp(x + 0.37 * sin(ry), y, z + 0.37 * cos(ry), 0xffb356, 2.31, 3.54);
@@ -121,11 +164,29 @@ export class Decor {
         dz = n > 1 ? 0.38 * sin(b) : 0;
       if (n > 1) this.rod(a, 0xcc904d, [0, 0.12, 0], [dx, 0.12, dz], 0.014, 0.014, 'metal');
       this.c(a, 0x3d2e27, dx, 0.094, dz, 0.052, 0.063, 0.11, 'metal');
-      this.o(a, 0xffdfaf, dx, -0.02, dz, 0.109, 0.104, 0.109, 'glow');
+      this.o(a, 0xffdfaf, dx, -0.02, dz, 0.109, 0.104, 0.109, 'bulb');
       this.g.glow(a, 0xffd383, dx, -0.02, dz, 0.91, 0.46);
     }
   }
   plant(p, x, y, z, r = 0.32, size = 1, col = 0xe3af81) {
+    const arrangement = Math.floor(Math.abs(x * 41.67 + z * 83.273)) % 6;
+    if (arrangement <= 3 || r > 0.275) {
+      const fern = arrangement % 2 === 0;
+      const height = fern ? r * 4.38 : r * 3.66;
+      const width = fern ? r * 2.95 : r * 3.34;
+      return furnish(
+        this,
+        p,
+        fern ? 'fern' : 'taro',
+        x,
+        y,
+        z,
+        width,
+        height * size,
+        width,
+        this.r(-3.14, 3.14)
+      );
+    }
     const a = group(p, x, y, z);
     a.scale.setScalar(r / 0.3);
     this.lathe(
@@ -220,7 +281,18 @@ export class Decor {
     this.b(a, col, 0, h - 0.032, 0, w, 0.067, d, 0.019, 'wood');
     for (const s of [-1, 1])
       for (const j of [-1, 1])
-        this.b(a, wood, s * (w * 0.5 - 0.097), 0.064, j * (d * 0.5 - 0.079), 0.071, 0.125, 0.072, 0.01, 'wood');
+        this.b(
+          a,
+          wood,
+          s * (w * 0.5 - 0.097),
+          0.064,
+          j * (d * 0.5 - 0.079),
+          0.071,
+          0.125,
+          0.072,
+          0.01,
+          'wood'
+        );
     const ch = (h - 0.164) / k,
       cw = (w - 0.092) / n;
     for (let j = 0; j < k; j++)

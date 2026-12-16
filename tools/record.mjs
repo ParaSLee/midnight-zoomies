@@ -2,6 +2,7 @@
 import { open } from './browser.mjs';
 import { createReplay } from './replay.mjs';
 import { createRoam } from './roam.mjs';
+import { createReel } from './reel.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
@@ -11,9 +12,13 @@ const fps = Number(process.env.FPS || 60);
 const width = Number(process.env.WIDTH || 1280);
 const ffmpeg = process.env.FFMPEG || 'ffmpeg';
 const free = process.env.MODE === 'free';
-const file = process.argv[2] || (free ? '午夜猫车-自由探索.mp4' : '午夜猫车-实机演示.mp4');
+const film = process.env.MODE === 'film';
+const maxSeconds = film ? 51 : 35;
+const file =
+  process.argv[2] ||
+  (film ? '午夜猫车-四地图实录.mp4' : free ? '午夜猫车-自由探索.mp4' : '午夜猫车-实机演示.mp4');
 const intro = Math.round(1.6 * fps);
-const resultLength = Math.ceil(2.35 * fps);
+const resultLength = film ? 1 : Math.ceil(2.35 * fps);
 const raw = '.shots/replay.pcm',
   take = '.shots/replay-video.mp4';
 execFileSync(ffmpeg, ['-version']);
@@ -40,7 +45,7 @@ const encoder = spawn(
     '-preset',
     'medium',
     '-crf',
-    '18',
+    film ? '19' : '18',
     take,
   ],
   { stdio: ['pipe', 'ignore', 'inherit'] }
@@ -48,16 +53,19 @@ const encoder = spawn(
 const exited = once(encoder, 'exit');
 let f = 0;
 try {
+  await page.waitForFunction(() => window.dev && !document.querySelector('#load'));
   await page.evaluate(
-    ([src, free]) => {
+    async ([src, free, reel, seconds]) => {
       const d = window.dev;
       d.freeze();
       d.reset('menu');
-      window.drive = (0, eval)('(' + src + ')')();
+      const makeDriver = (0, eval)('(' + src + ')');
+      const drive = makeDriver();
+      const filmCapture = reel && (0, eval)('(' + reel + ')')(d, makeDriver);
       window.recordTime = 0;
-      window.offline = new OfflineAudioContext(2, 48000 * 36, 48000);
+      window.offline = new OfflineAudioContext(2, 48000 * seconds, 48000);
       // Keep the real synth and its scheduling, mapping the audio clock to captured frames.
-      const audio = new Proxy(offline, {
+      const audio = new Proxy(window.offline, {
         get(t, key) {
           if (key === 'currentTime') return window.recordTime;
           if (key === 'state') return 'running';
@@ -70,18 +78,16 @@ try {
       };
       d.sound.unlock();
       if (!d.sound.ctx) throw Error('Offline audio initialization failed');
-      window.starts = new WeakMap();
+      await d.sound.foley.ready;
+      if (!d.sound.foley.buffer) throw Error('Could not decode the offline audio bank');
+      const starts = new WeakMap();
       window.advanceCapture = (frame, fps, intro) => {
         window.recordTime = frame / fps;
+        if (filmCapture) return filmCapture(fps);
         if (free && frame === Math.floor(fps * 0.17)) d.command('skin-1');
         if (frame === intro) d.command(free ? 'free' : 'race');
         if (d.game.phase !== 'result') {
-          const start = Math.floor((frame * 90) / fps),
-            end = Math.floor(((frame + 1) * 90) / fps);
-          for (let i = start; i < end; i++) {
-            window.recordTime = i / 90;
-            d.advance(1 / 90, drive(d.game));
-          }
+          d.advance(1 / fps, drive);
           d.sound.update(d.game);
           d.render(1 / fps);
         }
@@ -95,10 +101,10 @@ try {
         return free && d.game.elapsed >= 22.78 ? 'outro' : d.game.phase;
       };
     },
-    [(free ? createRoam : createReplay).toString(), free]
+    [(free ? createRoam : createReplay).toString(), free, film ? createReel.toString() : '', maxSeconds + 1]
   );
   let shown = 0;
-  for (; f < fps * 35 && shown < resultLength; f++) {
+  for (; f < fps * maxSeconds && shown < resultLength; f++) {
     const phase = await page.evaluate((args) => window.advanceCapture(...args), [f, fps, intro]);
     if (phase === 'result' || phase === 'outro') shown++;
     const data = await page.screenshot({ type: 'jpeg', quality: 96, timeout: 12000 });
@@ -109,18 +115,18 @@ try {
   assert.equal((await exited)[0], 0);
   assert.deepEqual(errors, []);
   assert.equal(shown, resultLength);
-  const stats = await page.evaluate(() => dev.game.summary());
+  const stats = await page.evaluate(() => window.dev.game.summary());
   if (free) {
-    assert.ok(await page.evaluate(() => dev.game.allDone));
+    assert.ok(await page.evaluate(() => window.dev.game.allDone));
     assert.ok(stats.evaded > 0);
-    console.log('Completed free roam', await page.evaluate(() => dev.game.tasks));
+    console.log('Completed free roam', await page.evaluate(() => window.dev.game.tasks));
   } else {
     assert.equal(stats.rank, 1);
     assert.ok(stats.sleepWin);
     console.log(stats);
   }
   const s = await page.evaluate(async () => {
-    const b = await offline.startRendering(),
+    const b = await window.offline.startRendering(),
       l = b.getChannelData(0),
       r = b.getChannelData(1);
     const pcm = new Int16Array(b.length * 2);

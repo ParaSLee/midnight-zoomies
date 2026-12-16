@@ -1,3 +1,5 @@
+import { Foley } from './foley.js';
+import { clamp, rng } from './math.js';
 const note = (n) => 440 * 2 ** ((n - 69) / 12);
 const exp = (p, v, t) => p.exponentialRampToValueAtTime(Math.max(0.0001, v), t);
 export class Sound {
@@ -8,7 +10,8 @@ export class Sound {
     this.next = 0;
     this.mode = 'menu';
     this.paused = false;
-    this.lastHit = 0;
+    this.random = rng(17022);
+    this.foot = 0;
   }
   unlock() {
     if (!this.ctx) {
@@ -27,25 +30,26 @@ export class Sound {
       comp.threshold.value = -15;
       comp.ratio.value = 5;
       this.effects.connect(this.main);
+      this.foley = new Foley(c, this.effects);
       this.music.connect(this.main);
       this.main.connect(comp);
       comp.connect(c.destination);
       this.sample = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
       const a = this.sample.getChannelData(0);
-      for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+      for (let i = 0; i < a.length; i++) a[i] = this.random() * 2 - 1;
       this.main.gain.value = 0.61;
       this.effects.gain.value = this.s.sound && !this.s.muted ? 0.85 : 0;
-      this.music.gain.value = this.s.music && !this.s.muted ? 0.47 : 0;
+      this.music.gain.value = this.s.music && !this.s.muted ? 0.329 : 0;
       this.next = c.currentTime + 0.09;
     }
-    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    if (['suspended', 'interrupted'].includes(this.ctx.state)) this.ctx.resume().catch(() => {});
   }
   levels() {
     if (!this.ctx) return;
     const c = this.ctx;
     this.effects.gain.setTargetAtTime(this.s.sound && !this.s.muted ? 0.85 : 0, c.currentTime, 0.027);
     this.music.gain.setTargetAtTime(
-      !this.paused && this.s.music && !this.s.muted ? 0.47 : 0,
+      !this.paused && this.s.music && !this.s.muted ? 0.329 : 0,
       c.currentTime,
       0.06
     );
@@ -85,11 +89,21 @@ export class Sound {
     o.connect(f);
     f.connect(g);
     g.connect(dest);
-    o.start(t, Math.random() * 0.6);
+    o.start(t, this.random() * 0.6);
     o.stop(t + dur + 0.01);
   }
   meow(id = 0) {
     if (!this.ctx || !this.s.sound) return;
+    if (!this.foley.failed) {
+      const call = () =>
+        this.foley.play('call' + id, 0.637, [0.875, 1.032, 0.741, 0.943][id] * this.random(0.974, 1.031));
+      if (this.foley.buffer) call();
+      else
+        this.foley.ready.then(() => {
+          if (!this.s.muted && !this.paused) call();
+        });
+      return;
+    }
     const c = this.ctx,
       t = c.currentTime,
       pitch = [1, 1.19, 0.88, 1.08][id],
@@ -146,7 +160,11 @@ export class Sound {
   }
   event(e) {
     const c = this.ctx;
-    if (!c || !this.s.sound) return;
+    if (!c || !this.s.sound || this.s.muted) return;
+    const f = this.foley;
+    const { out, volume } = f.position(e.prop || e.p);
+    const random = this.random;
+    if (volume < 0.035 && e.prop) return;
     switch (e.type) {
       case 'click':
         this.tone(480, 0.081, 0.13, 'sine', 0, 694);
@@ -161,28 +179,50 @@ export class Sound {
       case 'go':
         this.chime([76, 79, 83], 0.22, 0.065);
         this.noise(636, 0.39, 0.16, 0.42, 0, 2310);
-        this.meow(0);
+        if (!f.play('chirrup', 0.454, 1.41)) this.meow(e.skin || 0);
+        break;
+      case 'answer':
+        f.play('chirrup', 0.481 * volume, [0.94, 1.147, 0.872, 1.032][e.skin], out);
         break;
       case 'meow':
         this.meow(e.skin);
         break;
       case 'jump':
-        this.noise(536, 0.253, 0.21, 1.3, 0, 1752);
-        this.tone(252, 0.245, 0.133, 'sine', 0.01, 712);
+        this.noise(495, 0.193, 0.154, 0.69, 0, 2514);
+        this.tone(168, 0.093, 0.089, 'sine', 0.01, 97);
         break;
-      case 'land':
-        this.noise(145, 0.126, e.hard ? 0.46 : 0.28, 1.24);
-        this.tone(121, 0.112, 0.16, 'sine', 0, 55);
+      case 'land': {
+        const soft = e.surface === 'cloth' || e.surface === 'straw';
+        this.noise(soft ? 214 : 359, 0.168, e.hard ? 0.41 : 0.23, 0.752);
+        this.tone(soft ? 126 : 166, 0.148, 0.214, 'sine', 0, 61);
+        if (!soft) this.noise(1433, 0.052, 0.156, 0.7, 0.034);
         break;
+      }
       case 'step': {
-        let pitch = (e.soft ? 291 : 651) + Math.random() * 110;
-        this.noise(pitch, 0.065, e.soft ? 0.093 : 0.143, 0.94);
-        this.tone(Math.random() * 45 + 155, 0.053, 0.107, 'sine', 0, 83);
-        if (e.speed > 1.51) this.noise(pitch * 1.27, 0.031, 0.067, 1, 0.028);
+        const speed = clamp(e.speed / 3.42);
+        const weight = (e.me ? 1 : 0.383) * volume * (e.rear ? 0.858 : 1) * (0.279 + 0.721 * speed);
+        if (weight < 0.058) break;
+        const frequency = { cloth: 435, straw: 1170, wood: 814, stone: 1771, deck: 1281 }[e.surface] || 866;
+        this.noise(frequency * random(0.832, 1.22), 0.066, 0.156 * weight, 0.79, 0, frequency * 0.617, out);
+        if (e.me || weight > 0.225)
+          this.tone(random(154, 221), 0.068, 0.092 * weight, 'sine', 0.003, 83, out);
+        if (e.me && e.speed > 1.8 && e.surface !== 'cloth') {
+          this.noise(random(1862, 3380), 0.032, 0.074 * weight, 1.17, 0.027, 1423, out);
+        }
+        break;
+      }
+      case 'shoe': {
+        const soft = e.surface === 'cloth' || e.surface === 'straw';
+        const amount = volume * (soft ? 0.36 : 0.686) * clamp(e.speed * 0.535, 0.49, 1.136);
+        const step = 'step' + (this.foot++ % 4);
+        if (!f.play(step, amount, random(0.936, 1.03), out))
+          this.noise(212, 0.171, amount, 0.817, 0, 132, out);
+        if (!soft)
+          this.noise(e.surface === 'stone' ? 1511 : 1137, 0.095, amount * 0.224, 1.14, 0.067, 781, out);
         break;
       }
       case 'fish':
-        this.chime([85, 92], 0.093, 0.057);
+        this.chime([85, 92], 0.052, 0.057);
         break;
       case 'hit':
         this.tone(149, 0.29, 0.31, 'triangle', 0, 49);
@@ -194,24 +234,69 @@ export class Sound {
       case 'swipe':
         this.noise(1649, 0.245, 0.211, 0.71, 0, 310);
         break;
+      case 'brush':
+        this.noise(591, 0.126, 0.212 * e.strength, 1.15);
+        this.tone(122, 0.085, 0.123 * e.strength, 'sine', 0, 63);
+        break;
+      case 'clink': {
+        const k = e.prop.kind;
+        const force = e.strength * volume;
+        if (force < 0.042) break;
+        if (k === 'tin' && f.play('tin', force * 0.536, random(1.11, 1.36), out)) break;
+        if (k === 'ball' || k === 'football' || k === 'apple') {
+          this.tone(k === 'apple' ? 255 : 127, 0.132, 0.33 * force, 'sine', 0, 63, out);
+          this.noise(k === 'apple' ? 713 : 297, 0.085, 0.42 * force, 0.877, 0, 192, out);
+        } else if (k === 'radio' || k === 'basket' || k === 'pencils') {
+          this.noise(671, 0.159, 0.318 * force, 0.821, 0, 307, out);
+          this.tone(177, 0.131, 0.291 * force, 'triangle', 0, 112, out);
+        } else {
+          this.tone(1196, 0.192, 0.168 * force, 'sine', 0, 1196, out);
+          this.tone(1807, 0.109, 0.071 * force, 'sine', 0.011, 1807, out);
+          this.noise(692, 0.073, 0.211 * force, 0.93, 0, 569, out);
+        }
+        break;
+      }
+      case 'spill':
+        if (e.prop.kind === 'pencils') {
+          for (let i = 0; i < 7; i++) {
+            const t = random(0.06, 0.41),
+              pitch = random(694, 1534);
+            this.tone(pitch, 0.077, 0.105 * volume, 'triangle', t, pitch * 0.77, out);
+            this.noise(1672, 0.076, 0.086 * volume, 1.16, t, 1052, out);
+          }
+        } else {
+          this.noise(997, 0.31, 0.134 * volume, 1.54, 0, 2391, out);
+          for (let i = 0; i < 5; i++)
+            this.tone(398 + i * 149, 0.066, 0.057 * volume, 'sine', 0.053 * i, 317 + i * 271, out);
+        }
+        break;
       case 'break': {
-        const amp = e.me ? 0.32 : 0.065;
-        const paper = e.prop.kind === 'tissue',
-          tin = e.prop.kind === 'tin';
-        this.noise(paper ? 3178 : 1078, 0.41, amp, 0.65, 0, 3200);
-        this.tone(136, 0.19, amp, 'sine', 0, 52);
-        for (let i = 0; i < 9; i++) {
+        const kind = e.prop.kind;
+        const intensity = volume * (e.me ? 1 : 0.623);
+        if (kind === 'tin' && f.play('tin', intensity * 0.473, 1.281, out)) break;
+        this.noise(kind === 'tissue' ? 2731 : 517, 0.116, intensity * 0.233, 1.38, 0, 311, out);
+        this.tone(kind === 'ball' ? 171 : 133, 0.128, intensity * 0.193, 'sine', 0, 62, out);
+        break;
+      }
+      case 'scatter': {
+        const amp = volume * (e.prop.owner === 0 ? 0.735 : 0.472);
+        const paper = e.prop.kind === 'tissue';
+        if (!paper && f.play('ceramic' + (e.prop.id % 2), amp, random(0.884, 1.23), out)) break;
+        this.noise(paper ? 3178 : 1078, 0.41, amp * 0.412, 0.65, 0, 3200, out);
+        this.tone(136, 0.19, amp * 0.412, 'sine', 0, 52, out);
+        for (let i = 0; i < (paper ? 4 : 7); i++) {
           const t = i ** 1.31 * 0.019,
-            f = 714 + Math.random() * 1997;
-          if (!paper) this.tone(f * (tin ? 0.72 : 1), 0.24, amp * 0.26, 'triangle', t, f * 1.04);
-          this.noise(f, 0.071, amp * 0.31, 2.4, t);
+            h = random(714, 2711);
+          if (!paper) this.tone(h, 0.24, amp * 0.103, 'triangle', t, h * 1.04, out);
+          this.noise(h, 0.071, amp * 0.127, 2.4, t, h, out);
         }
         break;
       }
       case 'keyboard':
+        if (f.play('keyboard', 0.72, 1.642)) break;
         for (let i = 0; i < 7; i++) {
           this.noise(1413, 0.04, 0.28, 1.3, 0.051 * i);
-          this.tone(450 + 121 * Math.random(), 0.061, 0.1, 'triangle', 0.051 * i);
+          this.tone(450 + 121 * this.random(), 0.061, 0.1, 'triangle', 0.051 * i);
         }
         break;
       case 'wake':
@@ -257,7 +342,8 @@ export class Sound {
       this.paused = game.paused || document.hidden;
       this.levels();
     }
-    if (!this.s.music || this.paused) return;
+    this.foley.update(game, !this.paused && this.s.sound && !this.s.muted);
+    if (!this.s.music || this.paused || this.s.muted) return;
     const c = this.ctx,
       mode = game.phase === 'playing' ? game.mode : 'rest';
     if (mode !== this.mode) {

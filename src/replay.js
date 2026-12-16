@@ -7,6 +7,7 @@ export class Replay {
   clear() {
     this.size = 0;
     this.runs = [];
+    this.route = [];
     this.rewind();
   }
   rewind() {
@@ -15,6 +16,25 @@ export class Replay {
     this.position = 0;
   }
   record(game, input) {
+    // Fifteen visual samples a second let the replay camera look ahead.
+    // Inputs below remain the only authority for simulation and scoring.
+    if (game.phase === 'playing' && this.size % 6 === 0) {
+      const { x, y, z, s, angle, jump } = game.player;
+      const sample = { t: game.elapsed, s, x, y, z, angle, jump, others: [] };
+      for (const c of game.cats) {
+        if (c !== game.player && Math.abs(c.s - s) < 3.74) sample.others.push(c.x, c.y + 0.235, c.z);
+      }
+      // Include nearby moveable occluders, including bouncing or rolling
+      // objects. Re-use the rigid bodies' centres instead of the spawn point.
+      for (const b of game.dynamics.bodies) {
+        const p = b.position;
+        if (b.prop.shattered || Math.abs(p.x - x) > 3.18 || Math.abs(p.z - z) > 3.18) continue;
+        if (b.prop.broken || b.prop.cy > 0.084) sample.others.push(p.x, p.y, p.z);
+      }
+      for (const v of game.robots)
+        if (Math.abs(v.x - x) < 3.18 && Math.abs(v.z - z) < 3.18) sample.others.push(v.x, v.h * 0.5, v.z);
+      this.route.push(sample);
+    }
     const p = game.pressed;
     const bits =
       (input.boost ? 1 : 0) |
@@ -25,7 +45,7 @@ export class Replay {
       (p.paw ? 32 : 0) |
       (game.player.jumpQueue > 0 ? 64 : 0);
     const x = input.x || 0,
-      prev = this.runs.at(-1);
+      prev = this.runs[this.runs.length - 1];
     if (prev && prev.x === x && prev.bits === bits) prev.n++;
     else this.runs.push({ x, bits, n: 1 });
     this.size++;

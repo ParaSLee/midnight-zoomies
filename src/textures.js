@@ -73,7 +73,9 @@ export function wood(floor = false) {
               c.lineTo(xx, y + v);
             }
             c.strokeStyle =
-              r() < 0.43 ? 'rgba(255,237,192,' + r(0.025, 0.15) + ')' : 'rgba(71,32,12,' + r(0.02, 0.14) + ')';
+              r() < 0.43
+                ? 'rgba(255,237,192,' + r(0.025, 0.15) + ')'
+                : 'rgba(71,32,12,' + r(0.02, 0.14) + ')';
             c.lineWidth = r(0.25, 1.32);
             c.stroke();
           }
@@ -279,67 +281,6 @@ export function night() {
   });
 }
 
-export function painting(id) {
-  return canvasTex(512, 640, (c, w, h) => {
-    const r = rng(920 + id);
-    const palettes = [
-      ['#f0c590', '#cf6041', '#f3ddbc', '#7f3635', '#333345', '#181b34'],
-      ['#ee9b5e', '#a2473b', '#ffca75', '#71434e', '#242b43', '#1b1e31'],
-      ['#f2e1c8', '#da986b', '#eb5133', '#649393', '#28505c', '#143749'],
-    ];
-    const p = palettes[id % 3];
-    c.fillStyle = p[0];
-    c.fillRect(0, 0, w, h);
-    const x = r(140, 380),
-      y = r(105, 290);
-    c.fillStyle = p[2];
-    c.beginPath();
-    c.arc(x, y, r(74, 117), 0, TAU);
-    c.fill();
-    for (let i = 0; i < 4; i++) {
-      c.beginPath();
-      c.moveTo(0, h);
-      for (let j = -10; j < w + 22; j += 10)
-        c.lineTo(j, 300 + 72 * i + sin(i * 2.2 + j * 0.009) * 76 + sin(j * 0.029 + i * 0.5) * 12 + r(-2, 2));
-      c.lineTo(w, h);
-      c.closePath();
-      c.fillStyle = p[[1, 3, 4, 5][i]];
-      c.fill();
-    }
-    if (id % 2 === 0) {
-      c.fillStyle = p[5];
-      c.save();
-      c.translate(r(60, 340), 490);
-      c.beginPath();
-      c.ellipse(0, 0, 49, 89, 0.26, 0, TAU);
-      c.fill();
-      c.beginPath();
-      c.moveTo(-28, -83);
-      c.lineTo(-19, -137);
-      c.lineTo(5, -116);
-      c.lineTo(32, -116);
-      c.lineTo(64, -143);
-      c.lineTo(60, -78);
-      c.quadraticCurveTo(10, -24, -28, -83);
-      c.fill();
-      c.restore();
-    } else {
-      c.strokeStyle = p[5];
-      c.lineWidth = 5;
-      for (let i = 0; i < 6; i++) {
-        c.beginPath();
-        const x = r(64, 445),
-          y = r(39, 217),
-          s = r(9, 26);
-        c.moveTo(x - s, y - s * 0.36);
-        c.lineTo(x, y);
-        c.lineTo(x + s, y - s * 0.52);
-        c.stroke();
-      }
-    }
-    speckle(c, 21);
-  });
-}
 export function monitor() {
   return canvasTex(768, 420, (c, w, h) => {
     const bg = c.createLinearGradient(0, 0, w, h);
@@ -375,13 +316,27 @@ export function checker() {
     }
   });
 }
-export function shadowAtlas(blocks, lamps) {
+function roundPath(c, x, y, w, h, r) {
+  if (c.roundRect) {
+    c.roundRect(x, y, w, h, r);
+    return;
+  }
+  const a = Math.min(r, w * 0.5, h * 0.5);
+  c.moveTo(x + a, y);
+  c.arcTo(x + w, y, x + w, y + h, a);
+  c.arcTo(x + w, y + h, x, y + h, a);
+  c.arcTo(x, y + h, x, y, a);
+  c.arcTo(x, y, x + w, y, a);
+  c.closePath();
+}
+export function shadowAtlas(blocks, lamps, bounds) {
   return canvasTex(1536, 1536, (c, w, h) => {
-    const k = w / 22;
+    const k = w / (bounds.xmax - bounds.xmin + 0.56),
+      l = h / (bounds.zmax - bounds.zmin + 0.56);
     c.fillStyle = '#ffffff';
     c.fillRect(0, 0, w, h);
-    c.translate(4.9 * k, 10.7 * k);
-    c.scale(k, k);
+    c.translate((0.28 - bounds.xmin) * k, (0.28 - bounds.zmin) * l);
+    c.scale(k, l);
     for (const b of blocks) {
       let { x, z, w, d, h } = b;
       let legs = ['茶几', '餐桌', '书桌', '餐椅'].includes(b.name);
@@ -392,7 +347,7 @@ export function shadowAtlas(blocks, lamps) {
         let f = i / passes;
         let m = f * f * clamp(h * 0.61, 0.14, 0.75) * (legs ? 0.62 : 1);
         c.beginPath();
-        c.roundRect(x - w / 2 - m, z - d / 2 - m, w + m * 2, d + m * 2, m + (small ? 0.12 : 0.025));
+        roundPath(c, x - w / 2 - m, z - d / 2 - m, w + m * 2, d + m * 2, m + (small ? 0.12 : 0.025));
         c.fillStyle = 'rgba(6,6,14,' + (legs ? 0.035 : small ? 0.083 : b.wall ? 0.061 : 0.126) + ')';
         c.fill();
       }
@@ -412,7 +367,7 @@ export function shadowAtlas(blocks, lamps) {
             b = (dz / dst) * r * f;
           let m = f * 0.19 + len * 0.08;
           c.beginPath();
-          c.roundRect(x - w / 2 + a - m, z - d / 2 + b - m, w + m * 2, d + m * 2, m + 0.055);
+          roundPath(c, x - w / 2 + a - m, z - d / 2 + b - m, w + m * 2, d + m * 2, m + 0.055);
           c.fillStyle = 'rgba(17,19,35,' + alpha + ')';
           c.fill();
         }

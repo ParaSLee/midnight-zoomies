@@ -1,4 +1,15 @@
-import { coats } from './fur.js';
+import portrait0 from './assets/portrait0.webp';
+import portrait1 from './assets/portrait1.webp';
+import portrait2 from './assets/portrait2.webp';
+import portrait3 from './assets/portrait3.webp';
+import map0 from './assets/map0.webp';
+import map1 from './assets/map1.webp';
+import map2 from './assets/map2.webp';
+import map3 from './assets/map3.webp';
+
+const portraits = [portrait0, portrait1, portrait2, portrait3];
+const places = [map0, map1, map2, map3];
+export const photo = (i) => `<img draggable="false" class="photo" src="${places[i]}" alt="">`;
 const paths = {
   video: '<rect x="2" y="4" width="20" height="16" rx="4"/><path d="m10 8 6 4-6 4z" fill="currentColor"/>',
   camera:
@@ -48,51 +59,27 @@ export function icon(name) {
     '</svg>'
   );
 }
-export function face(i) {
-  const { fur, base, eyes } = coats[i];
-  return `<svg class="avatar" aria-hidden="true" viewBox="0 0 80 80">
-    <circle fill="${['#f4b857', '#55a8ac', '#6f7998', '#947ed0'][i]}" cx="40" cy="40" r="40"/>
-    <path fill="${fur}" d="M10 41 12 13Q13 8 29 23Q40 20 51 23Q68 8 69 13L71 42C84 80-3 80 10 41"/>
-    <path fill="#f79690" d="m15 31 1-13 10 8zm50 0-1-13-10 8z"/>
-    <path fill="${base}" d="M10 51Q35 50 40 ${i === 0 ? 18 : 37}Q45 51 70 51C67 75 13 75 10 51"/>
-    ${i === 1 || i === 2 ? '<path fill="' + (i === 1 ? '#ae4920' : '#32313b') + '" d="M35 22h10l-5 15zm-11 4 7-3 2 13zm32 0-7-3-2 13zM9 42l12 4-12 2zm62 0-12 4 12 2z"/>' : ''}
-    <g fill="${eyes}" stroke="#221d27" stroke-width="2"><circle cx="27" cy="43" r="7.2"/><circle cx="53" cy="43" r="7.2"/></g>
-    <g fill="#131524"><ellipse cx="27" cy="43" rx="4.5" ry="6"/><ellipse cx="53" cy="43" rx="4.5" ry="6"/></g>
-    <g fill="white"><circle cx="25" cy="41" r="2.13"/><circle cx="51" cy="41" r="2.13"/></g>
-    <path fill="#da726e" d="M35.5 50Q40 47.5 44.5 50L40 55Z"/>
-    <path fill="none" stroke="#453340" stroke-width="1.7" stroke-linecap="round" d="M33 55q3 4 7-1 4 5 7 1"/>
-  </svg>`;
-}
+export const face = (i) => `<img draggable="false" class="avatar" alt="" src="${portraits[i]}">`;
 
 export function logo() {
-  return `<svg class="wordmark" viewBox="0 0 554 196" role="img" aria-label="午夜猫车 Midnight Zoomies">
+  return `<svg class="wordmark" viewBox="-2 -3 492 158" role="img" aria-label="午夜猫车 Midnight Zoomies">
     <defs>
-      <linearGradient id="titleWhite" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".7" stop-color="#fffbed"/><stop offset="1" stop-color="#d5d5e8"/></linearGradient>
-      <linearGradient id="titleGold" x2=".05" y2="1"><stop stop-color="#fff57c"/><stop offset=".38" stop-color="#ffcf37"/><stop offset="1" stop-color="#ff9418"/></linearGradient>
+      <linearGradient id="titleWhite" x2=".125" y2="1">
+        <stop stop-color="#fff"/><stop offset=".666" stop-color="#fff9ed"/><stop offset="1" stop-color="#dfdedb"/>
+      </linearGradient>
+      <linearGradient id="titleGold" x2=".22" y2="1">
+        <stop stop-color="#ffe7a6"/><stop offset=".555" stop-color="#ffce73"/><stop offset="1" stop-color="#eba458"/>
+      </linearGradient>
       <path id="wu" d="M21 3H44L39 15H105L100 34H68V51H110L105 71H68V102H44V71H-2L2 51H44V34H30L24 44H0Z"/>
       <path id="ye" d="M38 2H64L69 11H109L105 26H3L6 11H42ZM19 29H40L30 46V102H11V68L0 76V55Q13 45 19 29ZM53 29H74L70 36H106L101 52Q94 66 83 77Q94 82 110 83L102 102Q83 99 66 89Q52 99 33 103L36 85L52 77L43 67L33 75V53Q47 42 53 29ZM57 56L67 66L73 61L64 51L77 51L80 54L84 48H63Z" fill-rule="evenodd"/>
       <path id="mao" fill-rule="evenodd" d="M2 7L21 16L31 4L42 13L32 27Q41 43 38 76Q37 102 20 102H3L5 86H14Q20 86 20 77V68L3 81L1 59L19 44L17 37L3 48L0 30L8 24L-4 17ZM51 14L49-7Q50-11 54-9L72 10H81L99-9Q103-11 103-7L101 14H112L109 30H100V39H81V30H69V39H50V30H41L43 14ZM41 43H108V102H41ZM59 56V66H67V56ZM82 56V66H90V56ZM59 78V88H67V78ZM82 78V88H90V78Z"/>
       <path id="che" d="M30 3H54L49 14H111L106 32H42L32 48H52V36H75V48H103L99 65H75V72H111L107 90H75V103H52V90H-1L3 72H52V65H6L8 50L19 32H2L6 14H26Z"/>
-      <g id="chars">
-        <use href="#wu"/><use href="#ye" x="115"/><use href="#mao" x="231"/><use href="#che" x="348"/>
-      </g>
-      <path id="twinkle" d="M0-15Q1-1 13 0Q1 1 0 15Q-1 1-13 0Q-1-1 0-15"/>
     </defs>
-    <g transform="translate(67 44) rotate(-3.5) skewX(-10)">
-      <path fill="#ffb92d" d="M-48 54H4V68L-56 63ZM-39 77H22V87L-49 84ZM-28 28H6V39L-42 36Z"/>
-      <g stroke-linejoin="round" stroke="#141523" fill="#141523">
-        <use href="#chars" y="7" stroke-width="14"/><use href="#chars" stroke-width="12"/>
-      </g>
-      <use href="#chars" fill="#9c4f1b" y="6"/>
-      <use href="#wu" fill="url(#titleWhite)"/><use href="#ye" x="115" fill="url(#titleWhite)"/>
-      <use href="#mao" x="231" fill="url(#titleGold)"/><use href="#che" x="348" fill="url(#titleGold)"/>
-      <path d="m285-1 10 11h-9zm44 0-10 11h9z" fill="#f4864d"/>
-      <path d="M-21 112H457L426 142H3Z" fill="#141523"/>
-      <text x="219" y="135.5" fill="#fff7e7" font-family="Avenir Next,Arial,sans-serif" text-anchor="middle" font-weight="900" font-size="22" letter-spacing="4" textLength="328" lengthAdjust="spacingAndGlyphs">MIDNIGHT ZOOMIES</text>
-      <path fill="#ffbb37" d="M-10 119h47l-4 6h-51zm16 10h24l-4 6H-4zm393-10h56l-10 6h-50zm-6 10h34l-10 6h-28z"/>
+    <g transform="translate(18 9) skewX(-8.5)">
+      <use href="#wu" fill="url(#titleWhite)"/><use href="#ye" x="118" fill="url(#titleWhite)"/>
+      <use href="#mao" x="239" fill="url(#titleGold)"/><use href="#che" x="360" fill="url(#titleGold)"/>
     </g>
-    <use href="#twinkle" x="478" y="16" fill="#fff7ad"/>
-    <use href="#twinkle" x="84" y="23" fill="#fff"/>
-    <path d="M58 8q1 10 8 10-7 1-8 10-1-9-8-10 7 0 8-10" fill="#ffbf38"/>
+    <path d="M-1 140H38M438 140H477" stroke="#fad294" stroke-width="2.1"/>
+    <text x="242" y="148" fill="#f7ead8" font-family="Avenir Next,Arial,sans-serif" text-anchor="middle" font-weight="600" font-style="italic" font-size="23" letter-spacing="6.3" textLength="375" lengthAdjust="spacingAndGlyphs">MIDNIGHT ZOOMIES</text>
   </svg>`;
 }

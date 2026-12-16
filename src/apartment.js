@@ -1,7 +1,24 @@
+import { otherHomes, westWing, decorateObstacle, curtains, bedFrame } from './interiors.js';
+import { setEnvironment, floorMaterial, windowMaterial } from './environment.js';
+import { furnish } from './furnishings.js';
+import { rugs } from './surfaces.js';
 import { group, plane, batch } from './mesh.js';
-import { canvasTex } from './graphics.js';
+import { canvasTex, V } from './graphics.js';
 import { Decor, hpi } from './decor.js';
-import { walls, solids, pots, standLamps, table, bed, desk, hazards, lineZ, vacuumRoutes } from './level.js';
+import {
+  bounds,
+  mapId,
+  course,
+  walls,
+  solids,
+  pots,
+  standLamps,
+  table,
+  desk,
+  hazards,
+  lineZ,
+  vacuumRoutes,
+} from './level.js';
 import * as tex from './textures.js';
 import { sin, cos, TAU, PI, pick } from './math.js';
 
@@ -14,40 +31,45 @@ export class Apartment extends Decor {
     super(g);
     this.root = group(g.scene);
     this.shading = { value: null };
-    this.sky = g.material({ tex: tex.night(), type: 'FLAT', emission: 1.28 });
+    this.rotors = [];
+    setEnvironment(g);
+    this.sky = windowMaterial(g);
     this.rugs = [0, 1, 2].map((k) =>
       g.material({
         tex: tex.textile(k),
-        type: 'CLOTH GROUND',
+        type: 'RUG GROUND',
         uniforms: { floorShadow: this.shading },
         gloss: 0,
       })
     );
     this.bones();
-    this.living();
-    this.gallery();
-    this.bedroom();
-    this.study();
-    this.kitchen();
+    if (!mapId) {
+      this.living();
+      this.gallery();
+      this.bedroom();
+      this.study();
+      this.kitchen();
+      westWing(this);
+      this.lamp(-8, 2.48, -7.22, 0x87baff, 3.25, 6.3);
+      this.lamp(-8, 2.367, -1.42, warm, 2.89, 6.16);
+      this.lamp(-8, 2.31, 6.447, 0xffd3ad, 3.639, 7.1);
+    } else {
+      otherHomes(this);
+    }
     this.install();
-    this.shading.value = tex.shadowAtlas(solids, this.lights);
+    this.shading.value = tex.shadowAtlas(solids, this.lights, bounds);
   }
   zone() {
     return group(this.root);
   }
   bones() {
-    const p = this.zone(),
-      g = this.g;
-    const oak = g.material({
-      tex: tex.wood(true),
-      color: 0xffecd8,
-      type: 'FLOOR GROUND',
-      gloss: 0.37,
-      rep: [0.293, 0.293],
-      uniforms: { floorShadow: this.shading },
-    });
-    plane(p, oak, 5.95, 0, 0.3, 21.24, 21.57, -hpi);
-    this.b(p, 0xd5cebf, 5.95, 3.085, 0.3, 21.36, 0.17, 21.63, 0, 'plaster');
+    const p = this.zone();
+    const { xmin, xmax, zmin, zmax } = bounds;
+    const cx = (xmin + xmax) * 0.5,
+      cz = (zmin + zmax) * 0.5;
+    for (const r of rugs[mapId]) this.rug(p, ...r);
+    plane(p, floorMaterial(this), cx, 0, cz, xmax - xmin + 0.17, zmax - zmin + 0.17, -hpi);
+    this.b(p, 0xe1ddcf, cx, 3.085, cz, xmax - xmin + 0.19, 0.17, zmax - zmin + 0.19, 0, 'plaster');
     for (let b of walls) {
       const { x, z, w, d, h, base, horiz } = b;
       const ry = horiz ? 0 : hpi,
@@ -58,8 +80,19 @@ export class Apartment extends Decor {
         continue;
       }
       const accent = (x > 12 && z === 3.92 && h > 2) || (x === 8.27 && z <= 4);
-      this.b(wall, accent ? 0x73828a : plaster, 0, (h + base) / 2, 0, len, h - base, 0.18, 0, 'plaster');
-      if (base === 0) {
+      const baseTint = [accent ? 0x73828a : plaster, 0xf2e4c9, 0xe5e3da, 0xe1e3dc][mapId];
+      this.b(wall, baseTint, 0, (h + base) / 2, 0, len, h - base, 0.18, 0, 'plaster');
+      if (base === 0 && mapId === 3 && h > 2) {
+        this.b(wall, 0x40817f, 0, 0.551, 0, len, 1.102, 0.191);
+        this.b(wall, 0x26565a, 0, 1.103, 0, len, 0.041, 0.226);
+      }
+      if (base === 0 && mapId === 1 && h > 2) {
+        this.b(wall, 0x744625, 0, 2.36, 0, len, 0.106, 0.241, 0, 'wood');
+        this.b(wall, 0x623924, 0, 0.071, 0, len, 0.142, 0.248, 0, 'wood');
+        const n = Math.ceil(len / 2.217);
+        for (let j = 0; j <= n; j++)
+          this.b(wall, 0x82502d, len * (j / n - 0.5), 1.491, 0, 0.083, 2.98, 0.274, 0, 'wood');
+      } else if (base === 0) {
         this.b(wall, 0xebd6b7, 0, 0.077, 0, len, 0.155, 0.225, 0.009);
         this.b(wall, 0xfce9cd, 0, 0.162, 0, len, 0.023, 0.24, 0.006);
         this.b(wall, 0x90644a, 0, 0.014, 0, len, 0.028, 0.24);
@@ -71,7 +104,7 @@ export class Apartment extends Decor {
         this.b(wall, wood, 0, h - 0.026, 0, len, 0.067, 0.355, 0.011, 'wood');
       }
       if (base > 1.5) {
-        const low = x === 13.43 ? 0.535 : 0;
+        const low = Math.abs(x - desk.x) < 0.2 && Math.abs(z - desk.z) < 1 ? 0.51 : 0;
         for (const s of [-1, 1])
           this.b(
             wall,
@@ -96,7 +129,7 @@ export class Apartment extends Decor {
     this.b(a, plaster, 0, bottom * 0.5, 0, w, bottom, 0.18, 0, 'plaster');
     this.b(a, plaster, 0, 2.884, 0, w, 0.252, 0.18, 0, 'plaster');
     const sp = group(a);
-    if (p.position.z > 8 || p.position.x > 16) sp.rotation.y = PI;
+    if (p.position.z === bounds.zmax || p.position.x === bounds.xmax) sp.rotation.y = PI;
     plane(sp, this.sky, 0, bottom + h * 0.5, -0.018, w, h);
     const frame = 0x302731;
     this.b(a, 0xc6a784, 0, bottom, 0, w, 0.082, 0.33, 0.015);
@@ -104,23 +137,7 @@ export class Apartment extends Decor {
     const n = w > 5 ? 5 : 3;
     for (let j = 0; j <= n; j++) this.b(a, frame, (j / n - 0.5) * w, bottom + h * 0.5, 0, 0.071, h, 0.126);
     this.b(a, frame, 0, 2.29, 0, w, 0.048, 0.103);
-    for (let s of [-1, 1]) {
-      for (let i = 0; i < 9; i++) {
-        const x = s * (w * 0.5 - i * 0.09);
-        this.c(
-          sp,
-          i % 2 ? 0x5a5362 : 0x807579,
-          x,
-          1.474,
-          0.18 + 0.044 * sin(i * 2.1),
-          0.093,
-          0.121,
-          2.856,
-          'fabric',
-          12
-        );
-      }
-    }
+    curtains(this, sp, w, bottom, p);
     this.rod(
       sp,
       0xae8045,
@@ -133,8 +150,10 @@ export class Apartment extends Decor {
     );
   }
   rug(p, k, x, z, w, d) {
-    this.b(p, 0xad7953, x, 0.004, z, k === 1 ? d : w, 0.009, k === 1 ? w : d, 0.003);
-    return plane(p, this.rugs[k], x, 0.0102, z, w, d, -hpi);
+    this.b(p, 0xad7953, x, 0.004, z, w, 0.009, d, 0.003);
+    return k === 1 && w > d
+      ? plane(p, this.rugs[k], x, 0.0102, z, d, w, -hpi, hpi)
+      : plane(p, this.rugs[k], x, 0.0102, z, w, d, -hpi);
   }
   cushion(p, x, y, z, w, h, d, color, rx = 0, ry = 0, rz = 0) {
     const q = group(p, x, y, z);
@@ -180,21 +199,17 @@ export class Apartment extends Decor {
       }
     return a;
   }
-  living() {
-    const p = this.zone();
-    this.rug(p, 0, 0.285, -4.339, 4.26, 4.39);
-    this.sofa(p, 2.98, -4.05, -hpi, 3.31, 0x2b5b64, 1);
-    this.sofa(p, -2.61, -3.06, hpi, 1.32, 0x985332, 0.87);
-    this.table(p, table.x, table.z, table.w, table.h, table.d);
-    this.books(p, 0.54, 0.39, -4.39, 2, 0.256);
-    const remote = group(p, 0.09, 0.409, -3.878, 0.4);
+  remote(p) {
+    const remote = group(p, course.remote.x, table.h + 0.019, course.remote.z, 0.4);
     this.b(remote, 0x201e26, 0, 0, 0, 0.093, 0.029, 0.221, 0.012);
     this.o(remote, 0xff6554, 0, 0.016, -0.077, 0.015, 0.006, 0.015, 'glow');
     for (let i = -1; i <= 1; i++)
       for (let j = 0; j < 3; j++)
         this.b(remote, 0xb6bbc4, i * 0.026, 0.014, j * 0.032 - 0.011, 0.013, 0.006, 0.016, 0.002);
-    this.cabinet(p, -4.11, -5.62, hpi, 3.82, 0.48, 0.74, 0x994f2b, 4, 1);
-    const tv = group(p, -4.22, 0, -5.62, hpi);
+  }
+  tv(p, x, z, rot, base = 0.48, mounted = false) {
+    const tv = group(p, x, mounted ? 0.948 : base - 0.485, z, rot);
+    if (mounted) tv.scale.setScalar(0.752);
     this.b(tv, 0x181723, 0, 1.297, 0, 2.86, 1.454, 0.13, 0.027, 'tile');
     this.b(tv, 0x242337, 0, 1.308, 0.065, 2.794, 1.38, 0.011, 0.005, 'tile');
     this.aqua = canvasTex(560, 288, (c) => tex.aquarium(c, 0));
@@ -210,91 +225,13 @@ export class Apartment extends Decor {
     );
     this.television.userData.keep = true;
     this.television.visible = false;
-    this.blueLight = this.g.light(-3.71, 1.25, -5.6, 0x4cdeff, 0, 4.66);
-    for (let s of [-1, 1]) this.rod(tv, 0x272229, [s * 0.684, 0.584, 0], [s * 0.831, 0.488, 0.167], 0.025);
+    const light = tv.localToWorld(V(0, 1.25, 0.5));
+    this.blueLight = this.g.light(light.x, light.y, light.z, 0x4cdeff, 0, 4.66);
+    if (!mounted)
+      for (let s of [-1, 1]) this.rod(tv, 0x272229, [s * 0.684, 0.584, 0], [s * 0.831, 0.488, 0.167], 0.025);
     this.b(tv, 0xff5f37, 0.82, 0.596, 0.069, 0.028, 0.011, 0.009, 0, 'glow');
-    this.cabinet(p, -4.14, -0.17, hpi, 2.16, 0.77, 0.7, 0x996440, 3, 3);
-    this.shade(p, -4.06, 0.77, 0.29, 0.47, 0.84);
-    this.lamp(-3.74, 1.26, 0.28, warm, 1.63, 3.52);
-    this.cabinet(p, 4.84, -4.28, -hpi, 2.29, 0.88, 0.64, 0xb28358);
-    this.plant(p, 4.82, 0.88, -3.6, 0.125, 1.15);
-    this.books(p, 4.87, 0.88, -4.53, 5);
-    this.frame(p, -4.43, 1.84, -0.13, hpi, 1.14, 1.45, 1);
-    for (let j = 0; j < 3; j++)
-      this.frame(p, 5.15, 1.87, -4.83 + j * 0.811, -hpi, 0.64, 0.8 + (j % 2) * 0.2, j + 2);
-    this.pendant(p, 0.44, 2.48, -4.21, 5);
-    this.lamp(0.44, 2.28, -4.21, 0xffc684, 2.87, 5.9);
-    this.lamp(-0.21, 1.78, -9.68, 0x5e90ff, 3.41, 6.58);
-    batch(p);
   }
-  gallery() {
-    const p = this.zone();
-    const rug = this.rug(p, 1, 9.35, -8.1, 3.56, 7.84);
-    rug.rotation.y = hpi;
-    const a = this.cabinet(p, 7.39, -9.92, 0, 2.97, 0.78, 0.68, 0x965835);
-    this.books(a, -1.045, 0.78, 0, 3);
-    this.plant(a, 0.94, 0.78, 0, 0.102, 0.93);
-    this.cabinet(p, 10.4, -6.04, PI, 1.8, 0.62, 0.46);
-    for (let i = 0; i < 3; i++) this.frame(p, 6.56 + i * 0.84, 1.84, -10.23, 0, 0.66, 0.89, i + 3);
-    for (let i = 0; i < 3; i++) this.frame(p, 16.35, 1.69, -9.21 + i * 1.05, -hpi, 0.86, 1.27, i + 1);
-    this.frame(p, 10.23, 1.61, -5.84, PI, 1.07, 1.19, 0);
-    this.wallLamp(p, 5.87, 1.73, -10.24, 0);
-    this.wallLamp(p, 9.15, 1.73, -10.24, 0);
-    this.wallLamp(p, 11.97, 1.73, -10.24, 0);
-    this.wallLamp(p, 7.69, 1.67, -5.82, PI);
-    this.lamp(13.68, 2.32, -8.04, 0xffd7a1, 2.36, 5.12);
-    this.b(p, 0x514039, 13.68, 2.97, -8.04, 0.37, 0.067, 0.37, 0.031, 'metal');
-    this.c(p, 0xffdead, 13.68, 2.92, -8.04, 0.132, 0.132, 0.068, 'glow');
-    this.shelf(p, 7.8, 0.34, -hpi, 5.8, 2.25, 0.63, 6, 4);
-    this.lamp(6.61, 2.36, -0.58, 0xffad6b, 2.25, 4.71);
-    batch(p);
-  }
-  bedroom() {
-    const p = this.zone();
-    this.rug(p, 2, 13.05, 0.31, 5.37, 4.66);
-    const { x, z, w, d } = bed;
-    const a = group(p, x, 0, z);
-    this.b(a, 0x6a402d, 0, 0.226, 0, w, 0.311, d, 0.047, 'wood');
-    this.b(a, 0x47302a, 0, 0.092, 0, w - 0.16, 0.157, d - 0.16, 0.035, 'wood');
-    this.b(a, 0xe9e1ce, 0, 0.448, 0, w - 0.056, 0.214, d - 0.037, 0.087, 'fabric', 3);
-    this.b(a, 0x7691ae, -0.48, 0.564, 0, 2.5, 0.078, 2.1, 0.038, 'fabric', 2);
-    this.b(a, 0x50342b, 1.77, 0.655, 0, 0.168, 1.193, 2.33, 0.062, 'wood');
-    this.b(a, 0x556987, 1.685, 0.876, 0, 0.12, 0.651, 2.14, 0.058, 'fabric', 3);
-    for (let i = -3; i <= 3; i++) this.o(a, 0x374761, 1.617, 0.93, i * 0.29, 0.008, 0.022, 0.022);
-    for (let j of [-1, 1]) {
-      this.cushion(a, 1.303, 0.593, j * 0.454, 0.622, 0.175, 0.871, 0xfff3dd, 0, -0.061 * j, 0.09);
-      this.b(a, 0x3d6784, -0.59, 0.511, j * 1.05, 2.265, 0.234, 0.115, 0.043, 'fabric');
-      this.b(a, 0xabc0c9, -1.24, 0.617, j * 0.017, 0.31, 0.036, 2.078, 0.017, 'fabric');
-    }
-    for (let z of [-1.47, 2.05]) {
-      this.cabinet(p, 15.07, z, -hpi, 0.77, 0.53, 0.7, 0x96512c, 1, 2);
-      this.shade(p, 15.07, 0.53, z, 0.47, 0.82);
-      this.lamp(14.77, 1.04, z, warm, 2.15, 4.25);
-    }
-    this.cabinet(p, 8.82, -2.96, hpi, 3.45, 2.56, 0.94, 0x895533, 4, 1);
-    this.cabinet(p, 10.32, -5.21, 0, 1.77, 0.74, 0.62, 0xa66639, 2, 3);
-    this.frame(p, 10.21, 1.79, -5.48, 0, 0.91, 1.06, 4);
-    this.frame(p, 16.33, 1.85, 0.19, -hpi, 1.53, 1.28, 2);
-    this.cushion(p, 10.15, 0.27, -0.19, 0.86, 0.32, 1.84, 0xc68653);
-    this.b(p, 0x77402e, 10.15, 0.083, -0.19, 0.712, 0.13, 1.72, 0.012, 'wood');
-    for (let i of [-1, 1]) {
-      const o = group(p, 11.16, 0, -1.72 + i * 0.144, 0.19 * i);
-      this.o(o, 0xcca082, 0, 0.037, 0, 0.163, 0.036, 0.08, 'fabric');
-      this.o(o, 0xd7af94, 0.069, 0.068, 0, 0.106, 0.062, 0.081, 'fabric');
-      this.o(o, 0x996e5a, 0, 0.06, 0, 0.06, 0.026, 0.064, 'fabric');
-    }
-    this.lamp(13.57, 2.31, -2.77, 0x97b9ff, 1.84, 5.19);
-    this.lamp(12.91, 2.68, 2.6, 0xffc780, 1.53, 4.03);
-    batch(p);
-  }
-  study() {
-    const p = this.zone();
-    this.shelf(p, 15.98, 7.53, -hpi, 4.2, 2.59, 0.78, 4, 5);
-    this.shelf(p, 7.68, 4.38, 0, 3.65, 2.28, 0.74, 4, 4);
-    this.cabinet(p, 6.92, 10.52, PI, 2.1, 0.72, 0.72, 0x9d6746);
-    this.plant(p, 7.6, 0.72, 10.45, 0.122, 0.84);
-    this.shade(p, 6.37, 0.72, 10.51, 0.53, 0.92);
-    this.lamp(6.31, 1.32, 10.21, warm, 1.71, 3.9);
+  workstation(p) {
     const { x, z, w, h, d } = desk;
     const a = this.table(p, x, z, w, h, d);
     this.b(a, 0x38404f, 0.16, h + 0.006, 0, 1.17, 0.012, 0.54, 0.005, 'fabric');
@@ -322,11 +259,97 @@ export class Apartment extends Decor {
     this.pc = this.g.material({ tex: this.pcOff, type: 'FLAT', emission: 1.54 });
     plane(screen, this.pc, 0, 0.551, 0.037, 0.92, 0.527);
     this.g.glow(screen, 0x75a6ff, 0, 0.554, 0.098, 1.6, 0.44);
-    this.lamp(14.55, 1.21, 4.59, 0x77aaff, 1.45, 2.39);
-    this.books(a, -1.42, h, -0.032, 4, 0.279);
-    this.cushion(p, 8.32, 0.279, 6.08, 1.48, 0.344, 1.13, 0xa26e40);
-    this.b(p, 0x673722, 8.32, 0.091, 6.08, 1.31, 0.084, 1.06, 0.022, 'wood');
-    const chair = group(p, 15, 0, 5.68, 0.44);
+    this.lamp(x + 1.17, h + 0.584, z - 0.031, 0x77aaff, 1.45, 2.39);
+    const pile = this.books(a, -1.42, h, -0.032, 3, 0.279);
+    furnish(this, a, 'notebook', -1.409, h + pile.userData.height, -0.031, 0.234, 0.032, 0.285, 0.223);
+    furnish(this, a, 'succulent', 1.109, h, -0.248, 0.222, 0.306, 0.212, -0.438);
+    furnish(this, a, 'notes', -0.938, h, 0.172, 0.473, 0.022, 0.254, 0.142);
+  }
+  living() {
+    const p = this.zone();
+    furnish(this, p, 'chester', 2.98, 0.006, -4.05, 3.31, 1.02, 1.116, -hpi);
+    furnish(this, p, 'armchair', -2.61, 0.006, -3.06, 1.201, 1.127, 1.119, hpi);
+    furnish(this, p, 'pillows1', 2.88, 0.475, -3.127, 0.593, 0.487, 0.209, -hpi);
+    this.table(p, table.x, table.z, table.w, table.h, table.d);
+    this.books(p, 0.54, 0.39, -4.39, 2, 0.256);
+    this.remote(p);
+    this.cabinet(p, -4.11, -5.62, hpi, 3.82, 0.48, 0.74, 0x994f2b, 4, 1);
+    this.tv(p, -4.22, -5.62, hpi);
+    this.cabinet(p, -4.14, -0.17, hpi, 2.16, 0.77, 0.7, 0x996440, 3, 3);
+    this.shade(p, -4.06, 0.77, 0.29, 0.47, 0.84);
+    this.lamp(-3.74, 1.26, 0.28, warm, 1.63, 3.52);
+    this.cabinet(p, 4.84, -4.28, -hpi, 2.29, 0.88, 0.64, 0xb28358);
+    this.plant(p, 4.82, 0.88, -3.6, 0.125, 1.15);
+    this.books(p, 4.87, 0.88, -4.53, 5);
+    this.frame(p, -4.43, 1.84, -0.13, hpi, 1.14, 1.45, 12);
+    for (let j = 0; j < 4; j++) {
+      this.frame(p, 5.15, 1.818, -4.987 + j * 0.653, -hpi, 0.565, 0.626, j);
+    }
+    this.pendant(p, 0.44, 2.48, -4.21, 5);
+    this.lamp(0.44, 2.28, -4.21, 0xffc684, 2.87, 5.9);
+    this.lamp(-0.21, 1.78, -9.68, 0x5e90ff, 3.41, 6.58);
+    batch(p);
+  }
+  gallery() {
+    const p = this.zone();
+    const a = this.cabinet(p, 7.39, -9.92, 0, 2.97, 0.78, 0.68, 0x965835);
+    this.books(a, -1.045, 0.78, 0, 3);
+    this.plant(a, 0.94, 0.78, 0, 0.102, 0.93);
+    this.cabinet(p, 10.4, -6.04, PI, 1.8, 0.62, 0.46);
+    this.frame(p, 7.412, 1.835, -10.23, 0, 2.029, 1.097, 4);
+    this.frame(p, 16.35, 1.697, -9.007, -hpi, 1.255, 1.283, 5);
+    this.frame(p, 16.35, 1.965, -7.834, -hpi, 0.679, 0.736, 6);
+    this.frame(p, 16.35, 1.246, -7.834, -hpi, 0.679, 0.514, 13);
+    this.frame(p, 10.23, 1.61, -5.84, PI, 1.07, 1.19, 7);
+    this.wallLamp(p, 5.87, 1.73, -10.24, 0);
+    this.wallLamp(p, 9.15, 1.73, -10.24, 0);
+    this.wallLamp(p, 11.97, 1.73, -10.24, 0);
+    this.wallLamp(p, 7.69, 1.67, -5.82, PI);
+    this.lamp(13.68, 2.32, -8.04, 0xffd7a1, 2.36, 5.12);
+    this.b(p, 0x514039, 13.68, 2.97, -8.04, 0.37, 0.067, 0.37, 0.031, 'metal');
+    this.c(p, 0xffdead, 13.68, 2.92, -8.04, 0.132, 0.132, 0.068, 'glow');
+    this.shelf(p, 7.8, 0.34, -hpi, 5.8, 2.25, 0.63, 6, 4);
+    this.lamp(6.61, 2.36, -0.58, 0xffad6b, 2.25, 4.71);
+    batch(p);
+  }
+  bedroom() {
+    const p = this.zone();
+    bedFrame(this, p);
+    for (let z of [-1.47, 2.05]) {
+      this.cabinet(p, 15.07, z, -hpi, 0.77, 0.53, 0.7, 0x96512c, 1, 2);
+      this.shade(p, 15.07, 0.53, z, 0.47, 0.82);
+      this.lamp(14.77, 1.04, z, warm, 2.15, 4.25);
+    }
+    this.cabinet(p, 8.82, -2.96, hpi, 3.45, 2.56, 0.94, 0x895533, 4, 1);
+    this.cabinet(p, 10.32, -5.21, 0, 1.77, 0.74, 0.62, 0xa66639, 2, 3);
+    this.frame(p, 10.21, 1.79, -5.48, 0, 0.91, 1.06, 14);
+    this.frame(p, 16.33, 1.85, 0.19, -hpi, 1.53, 1.28, 15);
+    this.cushion(p, 10.15, 0.27, -0.19, 0.86, 0.32, 1.84, 0xc68653);
+    furnish(this, p, 'notebook', 10.177, 0.433, 0.413, 0.329, 0.038, 0.375, 0.273);
+    furnish(this, p, 'library', 10.036, 0.74, -5.28, 0.322, 0.392, 0.287);
+    this.b(p, 0x77402e, 10.15, 0.083, -0.19, 0.712, 0.13, 1.72, 0.012, 'wood');
+    for (let i of [-1, 1]) {
+      const o = group(p, 11.16, 0, -1.72 + i * 0.144, 0.19 * i);
+      this.o(o, 0xcca082, 0, 0.037, 0, 0.163, 0.036, 0.08, 'fabric');
+      this.o(o, 0xd7af94, 0.069, 0.068, 0, 0.106, 0.062, 0.081, 'fabric');
+      this.o(o, 0x996e5a, 0, 0.06, 0, 0.06, 0.026, 0.064, 'fabric');
+    }
+    this.lamp(13.57, 2.31, -2.77, 0x97b9ff, 1.84, 5.19);
+    this.lamp(12.91, 2.68, 2.6, 0xffc780, 1.53, 4.03);
+    batch(p);
+  }
+  study() {
+    const p = this.zone();
+    this.shelf(p, 15.98, 7.53, -hpi, 4.2, 2.59, 0.78, 4, 5);
+    this.shelf(p, 7.68, 4.38, 0, 3.65, 2.28, 0.74, 4, 4);
+    this.cabinet(p, 6.92, 10.52, PI, 2.1, 0.72, 0.72, 0x9d6746);
+    this.plant(p, 7.6, 0.72, 10.45, 0.122, 0.84);
+    this.shade(p, 6.37, 0.72, 10.51, 0.53, 0.92);
+    this.lamp(6.31, 1.32, 10.21, warm, 1.71, 3.9);
+    this.workstation(p);
+    furnish(this, p, 'settee', 8.32, 0.009, 6.08, 1.658, 0.866, 1.037);
+
+    const chair = group(p, 15.265, 0, 5.938, 0.44);
     this.c(chair, 0x292632, 0, 0.243, 0, 0.052, 0.071, 0.476, 'metal');
     this.cushion(chair, 0, 0.52, 0, 0.72, 0.155, 0.696, 0x454250);
     this.cushion(chair, 0, 0.848, 0.281, 0.711, 0.659, 0.163, 0x47424e, 0.16);
@@ -337,7 +360,6 @@ export class Apartment extends Decor {
       this.rod(chair, 0x292632, [0, 0.122, 0], [dx, 0.072, dz], 0.031, 0.025, 'metal');
       this.o(chair, 0x292632, dx, 0.046, dz, 0.043, 0.049, 0.043);
     }
-    this.rug(p, 2, 10.35, 8.34, 4.73, 3.16);
     this.pendant(p, 11.36, 2.43, 8.22);
     this.lamp(11.36, 2.33, 8.22, 0xffb16b, 2.61, 5.3);
     this.lamp(10.52, 1.86, 10.51, 0x7cb0ff, 2.65, 5.1);
@@ -355,6 +377,9 @@ export class Apartment extends Decor {
           this.b(ch, 0x684329, i * 0.233, 0.25, j * 0.233, 0.049, 0.49, 0.054, 0.009, 'wood');
       this.b(ch, 0x8f5231, 0, 0.689, 0.265, 0.614, 0.51, 0.086, 0.027, 'wood');
     }
+    furnish(this, p, 'wicker', -2.431, 0.791, 5.677, 0.486, 0.116, 0.357, 0.373);
+    furnish(this, p, 'apple', -2.517, 0.84, 5.671, 0.167, 0.153, 0.168);
+    furnish(this, p, 'apple', -2.314, 0.84, 5.707, 0.161, 0.147, 0.162);
     this.cabinet(p, -2.44, 10.53, PI, 4.22, 0.9, 0.76, 0x477072, 6, 2);
     this.b(p, 0xede0c9, -2.44, 0.903, 10.53, 4.25, 0.088, 0.807, 0.014, 'tile');
     for (let i = 0; i < 6; i++) {
@@ -363,6 +388,9 @@ export class Apartment extends Decor {
     }
     this.b(p, 0x373843, -3.91, 1.164, 10.51, 0.737, 0.428, 0.485, 0.033, 'metal');
     this.b(p, 0x161522, -3.964, 1.166, 10.26, 0.533, 0.292, 0.013, 0.006, 'tile');
+    furnish(this, p, 'teapot', -2.958, 0.951, 10.512, 0.224, 0.201, 0.327, 0.951);
+    furnish(this, p, 'cup', -2.564, 0.951, 10.43, 0.136, 0.091, 0.177, 0.482);
+    furnish(this, p, 'succulent', -0.694, 0.951, 10.592, 0.296, 0.337, 0.307);
     this.b(p, 0xd0caba, 0.55, 1.09, 10.4, 1.05, 2.18, 0.96, 0.08, 'tile', 2);
     this.b(p, 0x4c4447, 0.55, 1.343, 9.92, 0.981, 0.035, 0.035, 0.014);
     for (let i of [1, 1.656]) this.b(p, 0x736867, 0.199, i, 9.872, 0.037, 0.318, 0.092, 0.013, 'metal');
@@ -380,9 +408,9 @@ export class Apartment extends Decor {
     this.cabinet(p, 4.86, 4.15, -hpi, 3.28, 0.85, 0.64, 0x855437, 4, 3);
     this.plant(p, 4.819, 0.85, 3.04, 0.16, 0.88);
     this.books(p, 4.824, 0.85, 5.21, 3);
-    this.frame(p, 5.17, 1.924, 4.13, -hpi, 1.28, 1.33, 3);
-    this.frame(p, 3.641, 1.66, 1.66, 0, 0.903, 1.2, 4);
-    this.frame(p, -4.43, 1.81, 5.53, hpi, 1.06, 1.35, 0);
+    this.frame(p, 5.17, 1.924, 4.13, -hpi, 1.28, 1.33, 8);
+    this.frame(p, 3.641, 1.66, 1.66, 0, 0.903, 1.2, 10);
+    this.frame(p, -4.43, 1.81, 5.53, hpi, 1.06, 1.35, 9);
     this.wallLamp(p, 2.86, 1.65, 10.85, PI);
     this.pendant(p, -2.67, 2.21, 6.24, 1);
     this.lamp(-2.63, 2.1, 6.14, 0xffab55, 2.83, 4.76);
@@ -402,10 +430,12 @@ export class Apartment extends Decor {
     }
     for (const b of hazards) {
       let { x, z, h, w, d, kind } = b;
-      const a = group(p, x, 0, z, this.r(-0.16, 0.16));
+      const a = group(p, x, 0, z, this.r(-0.061, 0.061));
+      if (decorateObstacle(this, a, b)) continue;
       if (kind === 'box') {
-        this.b(a, 0xc78c50, 0, h * 0.5, 0, w, h, d, 0.014);
-        this.b(a, 0xe2bc72, 0, h * 0.5, 0, w * 0.151, h + 0.007, d + 0.008);
+        furnish(this, a, 'parcel', 0, 0.004, 0, d, h, w, hpi);
+        if ((Math.floor(Math.abs(x + z) * 4) + mapId) % 3 === 1) continue;
+        this.b(a, 0xb38a52, 0, h * 0.5, 0, w * 0.098, h + 0.005, d + 0.006, 0, 'tile');
         this.b(a, 0xf7ddae, w * 0.262, h * 0.54, d * 0.5, w * 0.29, h * 0.44, 0.01, 0.005);
         this.b(a, 0x72472b, w * 0.261, h * 0.615, d * 0.5 + 0.008, w * 0.181, 0.014, 0.012);
         for (let j = 0; j < 10; j++) {
@@ -422,36 +452,18 @@ export class Apartment extends Decor {
         }
         for (let j = 0; j < 3; j++)
           this.b(a, 0x7e4b24, -w * 0.33, h * (0.7 - 0.126 * j), d * 0.5 + 0.01, w * 0.191, 0.022, 0.011);
-      } else if (kind === 'books') this.books(a, 0, 0.002, 0, 6, 0.588, 1.011);
-      else if (kind === 'basket') {
-        this.b(a, 0xabb7bc, 0, h * 0.5, 0, w, h, d, 0.078, 'fabric', 2);
-        this.b(a, 0xf2ebe0, 0, h - 0.023, 0, w + 0.033, 0.061, d + 0.033, 0.025);
-        for (let s of [-1, 1]) {
-          for (let j = 0; j < 10; j++)
-            this.b(
-              a,
-              0x636b76,
-              -w * 0.405 + j * w * 0.09,
-              0.212,
-              s * (d * 0.5 + 0.005),
-              0.042,
-              0.228,
-              0.02,
-              0.009
-            );
-          this.cushion(
-            a,
-            s * 0.181,
-            h,
-            s * 0.068,
-            0.492,
-            0.13,
-            0.39,
-            s === 1 ? 0x65849e : 0xd89483,
-            0.07,
-            s * 0.163,
-            0.02
-          );
+      } else if (kind === 'books') {
+        const n = Math.max(3, Math.round(h / 0.052));
+        const pile = this.books(a, 0, 0, 0, n, d * 0.769);
+        pile.scale.set((w / d) * 1.051, (h - 0.037) / pile.userData.height, 0.907);
+        furnish(this, a, 'notebook', 0.012, h - 0.037, 0.011, w * 0.581, 0.037, d * 0.863, 0.194);
+      } else if (kind === 'basket') {
+        furnish(this, a, mapId === 1 ? 'weave' : 'wicker', 0, 0, 0, w, h, d, 0.017);
+        if (mapId === 3) {
+          furnish(this, a, 'soccer', -0.113, h - 0.147, 0.025, 0.337, 0.336, 0.341);
+          furnish(this, a, 'gridiron', 0.146, h - 0.112, -0.128, 0.311, 0.197, 0.199, 0.522);
+        } else if (x < 0) {
+          this.cushion(a, 0, h - 0.027, -0.05, w * 0.828, 0.137, d * 0.74, 0xbfaf9e, 0.086, 0.018, 0.06);
         }
       } else {
         this.cushion(a, 0, h * 0.5, 0, w, h, d, 0xdb9347, 0.044, 0.063, 0.07);
@@ -459,9 +471,12 @@ export class Apartment extends Decor {
       }
     }
     const start = g.material({ tex: tex.checker(), type: 'FLAT', emission: 1.21 });
-    plane(p, start, 0, 0.012, lineZ, 4.65, 0.176, -hpi);
+    start.polygonOffset = true;
+    start.polygonOffsetFactor = -1;
+    start.polygonOffsetUnits = -1;
+    plane(p, start, 0, 0.0008, lineZ, 4.65, 0.176, -hpi);
     for (let s of [-1, 1]) {
-      this.b(p, 0xffb434, 0, 0.009, lineZ + s * 0.127, 4.65, 0.003, 0.012, 0, 'glow');
+      this.b(p, 0xffb434, 0, 0.00045, lineZ + s * 0.127, 4.65, 0.001, 0.012, 0, 'glow');
       g.glow(p, 0xffb344, s * 2.306, 0.024, lineZ, 0.56, 0.51);
     }
     batch(p);
@@ -477,6 +492,7 @@ export class Apartment extends Decor {
     });
   }
   screens(game, t) {
+    this.rotors.forEach((rotor, i) => (rotor.rotation.y = -(1.09 + 0.3 * i) * t));
     this.pc.uniforms.surfaceTex.value = game.display === 'cat' ? this.pcMessage : this.pcOff;
     this.television.visible = game.tv;
     this.g.uniforms.lightColors.value[this.blueLight]
@@ -492,7 +508,7 @@ export class Apartment extends Decor {
     pts.forEach((pt, i) => {
       const q = this.vacuumModels[i];
       q.position.set(pt.x, 0, pt.z);
-      q.rotation.y = pt.z * 1.823;
+      q.rotation.y = pt.angle;
     });
   }
 }

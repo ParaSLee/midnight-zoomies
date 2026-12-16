@@ -1,6 +1,16 @@
-import { PI, clamp, mix, step, damp, dampAngle, dist, mod, sin, cos, rng } from './math.js';
+import { surfaceAt } from './surfaces.js';
+import { Dynamics } from './rigid.js';
+import { callCompanion, watchNearby, wander } from './curiosity.js';
+import { clearReach, palmContact, resolveActors, supportHeight, slideCat, barrier } from './contacts.js';
+import { HumanPose, leaveBed, sleepPoint, standPoint, stepToward } from './human.js';
+import { flightPose, pawAt, strideLength, swipeDuration } from './gait.js';
+import { PI, clamp, mix, step, damp, dampAngle, dist, mod, sin, cos, rng, angleDiff } from './math.js';
 import {
   start,
+  mapId,
+  course,
+  selectMap,
+  raceBlocks,
   bed,
   desk,
   track,
@@ -10,11 +20,28 @@ import {
   floorAt,
   breakables,
   vacuums,
+  moveVacuums,
+  headroom,
   room,
 } from './level.js';
-import { pathfind, resolve, visible } from './navigation.js';
+import { pathfind, visible } from './navigation.js';
 
-export const propNames = { tin: '罐头', vase: '花瓶', tissue: '纸巾盒', plates: '盘子', mug: '马克杯' };
+export const propNames = {
+  tin: '罐头',
+  vase: '花瓶',
+  tissue: '纸巾盒',
+  plates: '盘子',
+  mug: '马克杯',
+  teapot: '茶壶',
+  apple: '苹果',
+  ball: '足球',
+  football: '橄榄球',
+  pencils: '笔筒',
+  basket: '藤篮',
+  radio: '收音机',
+  cup: '茶杯',
+  slender: '花器',
+};
 export const difficulty = [
   { title: '悠闲', factor: 0.91, stun: 0.32 },
   { title: '标准', factor: 1, stun: 0.49 },
@@ -24,10 +51,9 @@ const lanes = [-0.13, -0.91, 0.406, 0.986];
 const sprintCost = 29,
   gravity = 13.8,
   jumpSpeed = 5.25;
-const raceBlocks = solids.filter((b) => b.h < 1.19);
-const bedroomSpot = { x: 13.94, z: 0.16 };
-const bedside = { x: 13.68, z: 1.99 };
 const resetTimers = [
+  'land',
+  'contact',
   'stun',
   'swipe',
   'speak',
@@ -40,11 +66,14 @@ const resetTimers = [
   'immunity',
   'slow',
   'stumble',
+  'listen',
+  'rest',
   'afterJump',
   'boostLock',
   'foot',
 ];
-const closeToBed = (p) => Math.abs(p.x - bed.x) < 2.05 && Math.abs(p.z - bed.z) < 1.49;
+const toes = {};
+const closeToBed = (p) => touches(p, bed, 0.41);
 function slot(id, i) {
   const s = i === 0 ? 0 : i === 2 ? -0.151 : i === 3 ? -0.02 : -0.062;
   const obj = {
@@ -66,6 +95,9 @@ function slot(id, i) {
     floor: 0,
     nap: 0,
     napTime: 0,
+    attention: 0,
+    lift: 0,
+    reply: 0,
     stamina: 100,
     boosting: false,
     elapsed: 0,
@@ -95,7 +127,24 @@ export const freeFish = [
   [2.63, 9.34, 0.25],
 ];
 function treats(mode) {
-  if (mode === 'free') return freeFish.map(([x, z, y]) => ({ x, z, y, taken: false }));
+  if (mode === 'free') {
+    const extra = course.extraFish.map(([x, z, y]) => ({ x, z, y, taken: false }));
+    if (!mapId) return [...extra, ...freeFish.map(([x, z, y]) => ({ x, z, y, taken: false }))];
+    for (let s = 1.86; s < trackLength; s += 3.84) extra.push(fishAt(s, 0.76 * sin(s * 0.376)));
+    return extra;
+  }
+  if (mapId) {
+    const out = [];
+    for (let s = 2.4; s < trackLength - 1.54; s += 1.463) {
+      const center = track(s);
+      const crossing = dist(center, bed) < 1.99 || dist(center, desk) < 1.81;
+      const wave = 0.746 * sin(s * (mapId === 3 ? 0.371 : 0.42) + mapId);
+      const f = fishAt(s, crossing ? 0.06 : wave);
+      if (dist(center, bed) < 1.23) f.y = bed.h + 0.514;
+      out.push(f);
+    }
+    return out;
+  }
   return [
     [2.48, 0.39],
     [3.89, 0.58],
@@ -135,14 +184,26 @@ function treats(mode) {
 }
 function defaultOwner() {
   return {
-    x: bedroomSpot.x,
-    z: bedroomSpot.z,
+    ...sleepPoint(bed),
     yaw: -PI * 0.5,
     sit: 0,
     stand: 0,
     speed: 0,
+    cycle: 0,
+    turning: 0,
+    motion: 0,
+    recoil: 0,
+    crouch: 0,
+    yawRate: 0,
     fooled: false,
     checking: 0,
+    observed: 0,
+    observe: 0,
+    gesture: 0,
+    arm: 1,
+    reach: 0,
+    hold: 0,
+    lastSeen: null,
     surprise: 0,
     mode: 'asleep',
     time: 0,
@@ -151,11 +212,37 @@ function defaultOwner() {
     caughtCD: 0,
   };
 }
+export const resident = () => (mapId === 3 ? '老师' : '主人');
 export const taskList = [
   { key: 'smash', title: '打翻 5 件物品', total: 5, tip: '冲过去，或在旁边挥爪' },
-  { key: 'keys', title: '踩上电脑键盘', total: 1, tip: '书房窗台下方的长桌' },
-  { key: 'wake', title: '逗醒熟睡的主人', total: 1, tip: '跳上床，或在床边喵叫' },
-  { key: 'hide', title: '在主人面前装睡', total: 1, tip: '等主人靠近，按住装睡' },
+  {
+    key: 'keys',
+    title: '踩上电脑键盘',
+    total: 1,
+    get tip() {
+      return room(desk.x, desk.z) + '的电脑桌';
+    },
+  },
+  {
+    key: 'wake',
+    get title() {
+      return '逗醒熟睡的' + resident();
+    },
+    total: 1,
+    get tip() {
+      return '在' + room(bed.x, bed.z) + '跳上床，或在床边喵叫';
+    },
+  },
+  {
+    key: 'hide',
+    get title() {
+      return '在' + resident() + '面前装睡';
+    },
+    total: 1,
+    get tip() {
+      return '等' + resident() + '靠近，按住装睡';
+    },
+  },
 ];
 
 export class Game {
@@ -163,7 +250,12 @@ export class Game {
     this.onEvent = onEvent;
     this.reset('menu', 0);
   }
-  reset(mode, skin = 0, laps = 1, level = 1) {
+  reset(mode, skin = 0, laps = 1, level = 1, map = mapId) {
+    selectMap(map);
+    this.map = mapId;
+    this.bedside = standPoint(bed);
+    this.opaque = solids.filter((b) => b.h > 1.317);
+    this.partitions = this.opaque.filter((b) => b.wall);
     this.mode = mode;
     this.replay = false;
     this.laps = laps;
@@ -179,6 +271,7 @@ export class Game {
     this.cats = [0, 1, 2, 3].map((_, i) => slot((skin + i) % 4, i));
     this.player = this.cats[0];
     this.owner = defaultOwner();
+    this.person = new HumanPose().solve(this.owner, bed, 0, this.player);
     if (mode === 'free') {
       this.cats.slice(1).forEach((c, i) => {
         c.s = 9 + i * 14;
@@ -187,9 +280,11 @@ export class Game {
         Object.assign(c, { x: p.x, z: p.z, angle: p.yaw, y: floorAt(p, 1.22) });
       });
     }
-    this.props = breakables.map((p) => ({ ...p, broken: false }));
-    this.fish = treats(mode);
+    this.origins = breakables;
+    this.props = breakables.map((p) => ({ ...p }));
     this.robots = vacuums(0);
+    this.dynamics = new Dynamics(this);
+    this.fish = treats(mode);
     this.rolling = [];
     this.frenzy = 0;
     this.loud = false;
@@ -215,6 +310,9 @@ export class Game {
     this.lapTimes = [];
     this.lapTime = 0;
     this.hint = null;
+    this.staged = false;
+    this.finishTime = 0;
+    this.transition = 0;
     this.slept = false;
     this.sleepWin = false;
     this.inspectTime = 0;
@@ -303,30 +401,11 @@ export class Game {
       c.nap = 0;
     }
   }
-  breakOne(b, c, byPaw = false) {
-    if (b.broken) return;
-    b.broken = true;
+  credit(b, c, byPaw) {
     const me = c === this.player;
-    this.event('break', { prop: b, angle: c.angle, me, byPaw });
-    if (b.kind === 'tin') {
-      const speed = byPaw ? 4.36 : Math.max(2.7, c.speed * 0.93);
-      const theta = c.angle + this.random(-0.25, 0.25);
-      this.rolling.push({
-        x: b.x,
-        y: b.y + 0.12,
-        z: b.z,
-        vx: -sin(theta) * speed,
-        vz: -cos(theta) * speed,
-        vy: byPaw ? 2.02 : 1.51,
-        id: b.id,
-        spin: 0,
-        angle: theta,
-        life: 5,
-        who: c,
-        chain: 0,
-      });
-    }
-    if (me) {
+    this.event('break', { prop: b, angle: b.angle, me, byPaw });
+    if (me && !b.scored) {
+      b.scored = true;
       this.broken++;
       this.objective('smash');
       this.award(byPaw ? 85 : 60, propNames[b.kind], b);
@@ -335,56 +414,24 @@ export class Game {
       c.boostBuff = Math.max(c.boostBuff, 0.18);
     }
   }
-  looseCans(dt) {
-    for (let i = this.rolling.length - 1; i >= 0; i--) {
-      const can = this.rolling[i];
-      can.life -= dt;
-      if (can.life <= 0) {
-        this.rolling.splice(i, 1);
-        continue;
-      }
-      const next = { x: can.x + can.vx * dt, z: can.z + can.vz * dt };
-      const collision = resolve(next, can, 0.088, solids, 0.042);
-      if (collision) {
-        if (Math.abs(next.x - (can.x + can.vx * dt)) > 0.0001) can.vx *= -0.49;
-        if (Math.abs(next.z - (can.z + can.vz * dt)) > 0.0001) can.vz *= -0.49;
-      }
-      can.x = next.x;
-      can.z = next.z;
-      const floor = floorAt(can, can.y + 0.014) + 0.117;
-      can.vy -= 11.9 * dt;
-      can.y += can.vy * dt;
-      if (can.y < floor) {
-        can.y = floor;
-        can.vy *= -0.34;
-        const drag = Math.exp(-dt * 1.92);
-        can.vx *= drag;
-        can.vz *= drag;
-      }
-      let speed = Math.hypot(can.vx, can.vz);
-      can.spin += (speed * dt) / 0.114;
-      if (speed < 0.68) continue;
-      for (let b of this.props) {
-        if (!b.broken && dist(b, can) < 0.223 && Math.abs(b.y + 0.141 - can.y) < 0.225) {
-          this.breakOne(b, can.who);
-          can.vx *= 0.57;
-          can.vz *= 0.57;
-          can.chain++;
-          if (can.who === this.player) this.event('chain');
-        }
-      }
-    }
-  }
   swipe(c) {
-    c.swipe = 0.38;
+    c.swipe = swipeDuration;
     this.event('swipe');
     this.addNoise(5);
-    const target = { x: c.x - 0.245 * sin(c.angle), z: c.z - 0.245 * cos(c.angle) };
-    for (let b of this.props) {
-      if (!b.broken && dist(target, b) < 0.59 && Math.abs(c.y - b.y) < 0.5) this.breakOne(b, c, true);
-    }
+  }
+  strike(c) {
+    const progress = 1 - c.swipe / swipeDuration;
+    if (progress < 0.163 || progress > 0.612) return;
+    const target = pawAt(c, 0, toes);
+    for (const b of this.props) this.dynamics.touch(c, b, target);
     for (let cat of this.cats.slice(1)) {
-      if (dist(cat, target) < 0.65 && Math.abs(c.y - cat.y) < 0.51 && cat.immunity <= 0) {
+      if (
+        dist(cat, target) < 0.307 &&
+        target.y >= cat.y - 0.02 &&
+        target.y < cat.y + 0.412 &&
+        cat.immunity <= 0 &&
+        visible(c, cat, 0.012, this.opaque)
+      ) {
         cat.daze = 0.72;
         cat.immunity = 2.12;
         cat.wobble = 0.47;
@@ -395,24 +442,28 @@ export class Game {
     if (
       this.mode === 'free' &&
       this.remoteCD <= 0 &&
-      Math.hypot(target.x - 0.09, target.z + 3.878) < 0.827 &&
-      c.y > 0.19
+      dist(target, course.remote) < 0.177 &&
+      Math.abs(target.y - course.table.h - 0.026) < 0.094
     ) {
       this.tv = !this.tv;
       this.remoteCD = 0.83;
       this.event('tv', { on: this.tv });
       if (this.tv) {
         this.addNoise(37);
-        this.award(135, '深夜电视');
+        this.award(135, mapId === 3 ? '打开投影' : '打开电视');
       }
     }
-    this.tease(c, 0.94);
+    this.tease(target, 0.231);
   }
   meow(c) {
     c.speak = 0.87;
     this.addNoise(14);
     this.event('meow', { skin: c.id });
-    this.tease(c, 2.66);
+    this.tease(c, 3.26);
+    if (this.mode === 'free') {
+      callCompanion(this);
+      return;
+    }
     for (let cat of this.cats.slice(1))
       if (dist(c, cat) < 1.76 && cat.immunity <= 0) {
         cat.wobble = 0.58;
@@ -422,11 +473,27 @@ export class Game {
   tease(c, r) {
     const o = this.owner;
     if (o.caughtCD > 0) return;
-    if (dist(c, o) < r || (o.mode === 'asleep' && closeToBed(c))) {
-      this.award(100, o.mode === 'asleep' ? '叫早服务' : '逗主人');
+    const nearBody =
+      r > 1
+        ? this.person.joints.some((j) => dist(j, c) < r && Math.abs(j.y - c.y - 0.22) < r)
+        : this.person.capsules.some(({ a, b, radius }) => {
+            const dx = b.x - a.x,
+              dy = b.y - a.y,
+              dz = b.z - a.z;
+            const q = clamp(
+              ((c.x - a.x) * dx + (c.y - a.y) * dy + (c.z - a.z) * dz) /
+                (dx * dx + dy * dy + dz * dz + 0.00001)
+            );
+            return Math.hypot(c.x - a.x - q * dx, c.y - a.y - q * dy, c.z - a.z - q * dz) < radius + 0.077;
+          });
+    if (
+      (nearBody || (r > 2 && o.mode === 'asleep' && closeToBed(c))) &&
+      visible(c, o, 0.021, this.partitions)
+    ) {
+      this.award(100, o.mode === 'asleep' ? '叫早服务' : '逗' + resident());
       this.wake(true);
       o.surprise = 1;
-      o.checking = 0.1;
+      o.checking = Math.max(o.checking, 0.1);
       o.caughtCD = 1.16;
       this.event('tease');
     }
@@ -451,13 +518,8 @@ export class Game {
   predict(c, range = 2.24) {
     for (let ahead = 0.065; ahead < range; ahead += 0.108) {
       const q = track(c.s + ahead, c.lane);
-      for (const ob of raceBlocks) {
-        if (ob.h <= c.y + 0.075 || !touches(q, ob, 0.123)) continue;
-        return { ob, dist: ahead, near: ahead / Math.max(c.speed, 2.27) };
-      }
-      for (let ob of this.robots)
-        if (ob.h > c.y + 0.07 && touches(q, ob, 0.175))
-          return { ob, dist: ahead, near: ahead / Math.max(c.speed, 2.27) };
+      const ob = barrier(c, q, raceBlocks, q.yaw, 0.006) || barrier(c, q, this.robots, q.yaw, 0.032);
+      if (ob) return { ob, dist: ahead, near: ahead / Math.max(c.speed, 2.27) };
     }
     return null;
   }
@@ -467,10 +529,17 @@ export class Game {
       free = this.mode === 'free';
     const phase = this.elapsed * (0.96 + 0.21 * i) + 3.58 * i;
     let want = [-0.79, 0.12, 0.86][i] + sin(phase) * 0.235;
-    if (part > 6.49 && part < 10.43 && i === 0) want = -0.82;
-    if (part > 18 && part < 21.23 && i === 1) want = 0.32;
-    if (part > 31 && part < 34.08) want = [-0.69, 0.04, 0.92][i];
-    if (part > 36 && part < 38.55) want = [-0.69, 0.06, 0.77][i];
+    if (mapId) {
+      // Keep room for the other runners where each course crosses a sill.
+      const p = track(part);
+      if (dist(p, bed) < 2.5 || dist(p, desk) < 2.45) want = [-0.864, 0.05, 0.856][i];
+      else want += 0.117 * sin(0.463 * part + i);
+    } else {
+      if (part > 6.49 && part < 10.43 && i === 0) want = -0.82;
+      if (part > 18 && part < 21.23 && i === 1) want = 0.32;
+      if (part > 31 && part < 34.08) want = [-0.69, 0.04, 0.92][i];
+      if (part > 36 && part < 38.55) want = [-0.69, 0.06, 0.77][i];
+    }
     if (c.wobble > 0) want += (i % 2 ? -0.62 : 0.69) * c.wobble * 2;
     let sprint = sin(phase * 1.61) > 0.67;
     const launch = c.elapsed < [0.09, 0.23, 0.02][i] && !free;
@@ -484,7 +553,7 @@ export class Game {
         difficulty[this.level].factor;
     if (c.daze > 0) speed *= 0.29;
     if (c.ground && c.stun === 0 && c.jumpCooldown <= 0 && !launch) {
-      const ahead = this.predict(c, 1.75);
+      const ahead = free && (c.rest > 0 || c.listen > 0) ? null : this.predict(c, 1.75);
       if (ahead && ahead.near < 0.375) {
         // On the tall obstacles all racers try. Personalities differ elsewhere.
         if (
@@ -495,6 +564,7 @@ export class Game {
           this.jump(c);
       }
     }
+    if (free) return wander(this, c, want, speed, dt);
     c.side = damp(c.side, clamp((want - c.lane) * 6, -1.4, 1.4), 8, dt);
     return launch ? 0 : speed;
   }
@@ -522,7 +592,12 @@ export class Game {
     let lane = clamp(prevLane + c.side * dt, -1.126, 1.126);
     if (Math.abs(lane) > 1.125) c.side *= 0.42;
     for (let other of this.cats) {
-      if (other === c || other.finish > 0 || Math.abs(c.s - other.s) > 0.392 || Math.abs(c.y - other.y) > 0.243)
+      if (
+        other === c ||
+        other.finish > 0 ||
+        Math.abs(c.s - other.s) > 0.392 ||
+        Math.abs(c.y - other.y) > 0.243
+      )
         continue;
       let delta = lane - other.lane;
       if (Math.abs(delta) < 0.242) {
@@ -532,8 +607,8 @@ export class Game {
     }
     lane = clamp(lane, -1.126, 1.126);
     const q = track(nextS, lane);
-    const b = raceBlocks.find((b) => b.h > c.y + 0.062 && touches(q, b, 0.118));
-    const robot = this.robots.find((b) => c.y < 0.211 && touches(q, b, 0.121));
+    const b = barrier(c, q, raceBlocks);
+    const robot = barrier(c, q, this.robots);
     if (b && b.h > c.y + 0.062) {
       if (c.stun <= 0 && c.vault <= 0 && c.ground) {
         this.crash(c, b);
@@ -545,7 +620,7 @@ export class Game {
       }
       // A sideways move can escape a blocked approach. Otherwise climb after a stumble.
       const q2 = track(at, lane);
-      if (!touches(q2, b, 0.118)) {
+      if (!barrier(c, q2, raceBlocks)) {
         c.lane = lane;
         c.x = q2.x;
         c.z = q2.z;
@@ -576,8 +651,7 @@ export class Game {
           this.display = 'clock';
           this.event('lap', { lap: this.lap });
           for (let f of this.fish) f.taken = false;
-          for (let b of this.props) b.broken = false;
-          this.rolling = [];
+          this.dynamics.reset();
           this.event('resetProps');
           this.noise *= 0.41;
         }
@@ -585,40 +659,18 @@ export class Game {
     } else if (this.mode === 'race' && c.s >= this.laps * trackLength + 0.39 && !c.finish)
       c.finish = this.elapsed;
   }
-  separate() {
-    // Solve the lateral gap after both cats have moved, including along an inside bend.
-    for (let pass = 0; pass < 2; pass++)
-      for (let i = 0; i < 3; i++)
-        for (let j = i + 1; j < 4; j++) {
-          const a = this.cats[i],
-            b = this.cats[j];
-          if (a.finish || b.finish || Math.abs(a.s - b.s) > 0.58 || Math.abs(a.lane - b.lane) > 0.29) continue;
-          const deltaY = (a.y - b.y) / 0.253,
-            along = (a.s - b.s) / 0.54;
-          const r = 1 - along * along - deltaY * deltaY;
-          if (r <= 0) continue;
-          const need = 0.251 * Math.sqrt(r) - Math.abs(a.lane - b.lane);
-          if (need <= 0.001) continue;
-          const sign = a.lane > b.lane ? 1 : -1;
-          const move = (c, amount) => {
-            const next = clamp(c.lane + amount, -1.126, 1.126);
-            const pt = track(c.s, next);
-            if (raceBlocks.some((o) => o.h > c.y + 0.062 && touches(pt, o, 0.117))) return 0;
-            const delta = Math.abs(c.lane - next);
-            c.lane = next;
-            c.x = pt.x;
-            c.z = pt.z;
-            return delta;
-          };
-          const rb = move(b, -sign * need * (i === 0 ? 0.74 : 0.5));
-          const ra = move(a, sign * (need - rb));
-          if (ra + rb < need - 0.001) move(b, -sign * (need - ra - rb));
-        }
-  }
   crash(c, b) {
     if (b.robot) {
-      c.slow = 0.71;
+      c.slow = 0.65;
       c.immunity = 1.25;
+      b.pause = 0.23;
+      // Reflex hop. A runner can clear the low housing after stumbling,
+      // then rest on its deck without retriggering the bumper.
+      if (c.ground && c.nap < 0.25 && c.speed > 0.5) {
+        c.ground = false;
+        c.vy = 2.494;
+        c.afterJump = 0;
+      }
     } else {
       c.stun = c === this.player ? difficulty[this.level].stun : 0.49;
     }
@@ -650,12 +702,18 @@ export class Game {
       c.lean = damp(c.lean, clamp(sin(goal - c.angle) * 1.75, -1.2, 1.2), 10, dt);
       c.angle = dampAngle(c.angle, goal, c.ground ? 18 : 11, dt);
     } else c.lean = damp(c.lean, 0, 11, dt);
-    const proposed = { x: c.x - sin(c.angle) * c.speed * dt, z: c.z - cos(c.angle) * c.speed * dt };
-    const hit = resolve(proposed, c, 0.13, solids, 0.074);
+    const deck = this.robots[c.ride];
+    c.carriedX = deck && c.ground ? deck.vx * dt : 0;
+    c.carriedZ = deck && c.ground ? deck.vz * dt : 0;
+    const proposed = {
+      x: c.x + c.carriedX - sin(c.angle) * c.speed * dt,
+      z: c.z + c.carriedZ - cos(c.angle) * c.speed * dt,
+    };
+    const hit = slideCat(proposed, c);
     if (hit && c.ground && l > 0.12 && hit.h - c.y > 0.1 && hit.h - c.y < 1.06)
       this.hint = { ob: hit, dist: 0.09, near: 0.32 };
     else this.hint = null;
-    const robot = this.robots.find((b) => c.y < 0.22 && touches(proposed, b, 0.12));
+    const robot = barrier(c, proposed, this.robots);
     if (robot && c.immunity <= 0) this.crash(c, robot);
     c.x = proposed.x;
     c.z = proposed.z;
@@ -666,22 +724,29 @@ export class Game {
     const last = c.ground;
     c.vy -= gravity * dt;
     c.y += c.vy * dt;
-    let base = floorAt(c, c.y + 0.089, 0.118);
-    const onBed = Math.abs(c.x - bed.x) < bed.w * 0.5 + 0.02 && Math.abs(c.z - bed.z) < bed.d * 0.5 + 0.07;
-    if (base >= 0.56 && onBed && this.owner.stand < 0.63) {
-      const ax = clamp((c.x - 12.95) * 3.1) * clamp((15.29 - c.x) * 4.3);
-      const az = 1 - step(0.16, 0.47, Math.abs(c.z - bedroomSpot.z));
-      base += ax * az * (0.21 + step(13.62, 14.26, c.x) * 0.19) * (1 - this.owner.stand);
+    const vertical = c.vy;
+    if (c.y > 1.98) {
+      const top = headroom(c) - 0.508;
+      if (c.y > top) {
+        c.y = top;
+        c.vy = Math.min(c.vy, -0.376);
+        c.stumble = Math.max(c.stumble, 0.134);
+      }
     }
+    let base = floorAt(c, Math.min(2.47, c.y + 0.089), 0.118);
+    const onBed = Math.abs(c.x - bed.x) < bed.w * 0.5 + 0.02 && Math.abs(c.z - bed.z) < bed.d * 0.5 + 0.07;
+    base = supportHeight(this, c, base);
     c.floor = base;
+    if (c.y < base && c.vy > 0 && base < 0.245) c.y = base;
     c.ground = c.y <= base && c.vy <= 0;
     if (c.ground) {
       const impact = c.vy;
       c.y = base;
       c.vy = 0;
       c.jump = 0;
+      if (!last) c.land = clamp(-impact * 0.039, 0, 0.202);
       if (!last && impact < -0.74 && user) {
-        this.event('land', { hard: impact < -4.1 });
+        this.event('land', { hard: impact < -4.1, surface: surfaceAt(c, base) });
         if (c.afterJump > 0 && c.stun <= 0) {
           this.clean++;
           if (base > 0.12) {
@@ -691,31 +756,37 @@ export class Game {
         }
         c.afterJump = 0;
       }
-    } else c.jump = clamp((c.y - base) * 1.45, 0, 1);
-    if (c.ground) {
-      c.phase = mod(c.phase + dt * c.speed * (c.speed > 1.72 ? 1.145 : 1.86), 1);
-      if (c.speed > 0.28 && c.foot <= 0 && user) {
-        const soft =
-          onBed || (c.z < -2.22 && c.z > -6.48 && Math.abs(c.x) < 2.28) || (c.z < -6.25 && c.x > 5.31);
-        this.event('step', { speed: c.speed, soft });
-        c.foot = clamp(0.289 / c.speed, 0.072, 0.21);
-      }
-    } else c.phase = mod(c.phase + 0.82 * dt, 1);
+    } else flightPose(c, dt, gravity);
     if (user) {
-      const landedBed = c.ground && base >= 0.56 && onBed;
+      const landedBed = c.ground && base >= bed.h - 0.012 && onBed;
       if (landedBed && !this.wasBed) {
         this.addNoise(26);
         if (this.owner.mode === 'asleep') {
           this.wake(true);
-          this.award(125, '踩醒主人');
+          this.award(125, '踩醒' + resident());
         } else this.event('bed');
       }
       this.wasBed = landedBed;
-      const keys =
+      let keys = false;
+      if (
         c.y >= desk.h - 0.04 &&
-        c.y < desk.h + 0.23 &&
-        Math.abs(c.z - desk.z) < 0.345 &&
-        Math.abs(c.x - desk.x) < 0.69;
+        c.y < desk.h + 0.104 &&
+        Math.abs(c.z - desk.z) < 0.562 &&
+        Math.abs(c.x - desk.x) < 0.793
+      ) {
+        for (let leg = 0; leg < 4; leg++) {
+          const p = pawAt(c, leg, toes);
+          if (
+            p.y < desk.h + 0.106 &&
+            Math.abs(p.x - desk.x - 0.02) < 0.395 &&
+            Math.abs(p.z - desk.z - 0.016) < 0.168
+          ) {
+            keys = true;
+            break;
+          }
+        }
+      }
+      if (c.swipe > 0) this.strike(c);
       if (keys && !this.wasKeys) {
         this.display = 'cat';
         this.event('keyboard');
@@ -723,7 +794,12 @@ export class Game {
         this.addNoise(14);
         this.objective('keys');
       }
-      this.wasKeys = keys;
+      this.wasKeys =
+        keys ||
+        (this.wasKeys &&
+          Math.abs(c.z - desk.z) < 0.403 &&
+          Math.abs(c.x - desk.x) < 0.54 &&
+          c.y < desk.h + 0.24);
       for (const f of this.fish)
         if (!f.taken && Math.abs(c.y + 0.201 - f.y) < 0.488 && dist(c, f) < 0.325) {
           f.taken = true;
@@ -734,18 +810,65 @@ export class Game {
           if (this.fishCount % 4 === 0) c.boostBuff = 0.53;
         }
     }
-    if (c.speed > 0.53 || c.vy < -1) {
-      const hitPt = { x: c.x - 0.114 * sin(c.angle), z: c.z - 0.114 * cos(c.angle) };
-      for (let b of this.props)
-        if (
-          !b.broken &&
-          dist(hitPt, b) < (b.kind === 'tissue' ? 0.296 : 0.24) &&
-          c.y < b.y + (b.kind === 'vase' ? 0.399 : 0.213) &&
-          c.y + 0.24 > b.y
-        ) {
-          if (user || ((c.i + b.id) % 4 === 0 && this.mode === 'race' && dist(c, this.player) > 1.06))
-            this.breakOne(b, c);
-        }
+    if (c.speed > 0.061 || vertical < -0.86 || this.dynamics.active) {
+      for (const b of this.props) this.dynamics.touch(c, b, false, vertical);
+    }
+  }
+  footfalls() {
+    // The rising edge of the contact bit matches the rendered stance.
+    // Count a diagonal pair as one beat, and suppress steps against walls.
+    for (const c of this.cats) {
+      const me = c === this.player;
+      if (!c.ground || c.finish || c.travel < 0.19 || c.nap > 0.22 || (!me && dist(c, this.player) > 3.85)) {
+        c.paws = 0;
+        continue;
+      }
+      let mask = 0;
+      for (let leg = 0; leg < 4; leg++) if (pawAt(c, leg, toes).contact) mask |= 1 << leg;
+      const landing = mask & ~(c.paws || 0);
+      c.paws = mask;
+      if (!landing || c.foot > 0) continue;
+      const surface = surfaceAt(c, c.floor);
+      this.event('step', { p: c, speed: c.travel, me, surface, rear: !(landing & 3) });
+      c.foot = me ? 0.053 : 0.117;
+    }
+  }
+  solvePerson(dt) {
+    const o = this.owner;
+    // Navigation may finish a segment in a single tick. Ease out the
+    // stride that was already in flight and let the other foot take weight.
+    const gait = (o.gait ??= { motion: o.motion, yawRate: o.yawRate || 0, speed: o.speed });
+    gait.motion = damp(gait.motion, o.motion, 13.9, dt);
+    gait.yawRate = damp(gait.yawRate, o.yawRate || 0, 18, dt);
+    gait.turning = Math.abs(gait.yawRate);
+    gait.speed = Math.max(gait.motion, 0.161 * gait.turning);
+    const stride = mix(1.441, 2.91, step(1.85, 3.39, gait.speed));
+    const spin = step(0.153, 3.89, gait.turning);
+    const shuffle = 1.046 * step(0.017, 0.348, gait.speed) * (1 - step(0.657, 1.217, gait.speed));
+    const hz = Math.max(gait.speed / stride, spin * 1.416, shuffle);
+    gait.hz = o.hz = hz;
+    gait.cycle = o.cycle = mod(o.cycle + hz * dt, 1);
+    o.recoil = Math.max(0, o.recoil - dt * 3.16);
+    const flex =
+      o.stand > 0.985
+        ? o.checking *
+          (o.mode === 'inspect'
+            ? 1
+            : o.mode === 'home' && o.time < o.observe
+              ? 0.93
+              : 0.598 + 0.397 * step(0, 0.25, o.reach)) *
+          (1 - step(0.077, 0.74, o.motion)) *
+          (1 - step(0.9, 3.64, o.turning))
+        : 0;
+    o.crouch = damp(o.crouch || 0, flex, flex > o.crouch ? 5.57 : 7.73, dt);
+    this.person.solve(o, bed, this.time, this.player);
+    this.dynamics.feet(o, this.person.feet, dt);
+    for (const f of this.person.feet) {
+      const low = f.height < 0.014;
+      if (low && !f.down && o.stand > 0.85 && o.speed > 0.083 && dist(o, this.player) < 10.5) {
+        this.event('shoe', { p: f.center, speed: o.speed, surface: surfaceAt(f.center) });
+      }
+      f.down = low || (f.height < 0.028 && f.down);
     }
   }
   tickOwner(dt) {
@@ -762,7 +885,7 @@ export class Game {
       return;
     }
     if (o.mode === 'rise') {
-      o.sit = step(0.03, 0.71, o.time);
+      o.sit = step(0.08, 1.06, o.time);
       if (!free) {
         if (o.time > 8.5 && this.lap < this.laps) {
           o.mode = 'rest';
@@ -770,18 +893,15 @@ export class Game {
         }
         return;
       }
-      if (o.time > 1.8) {
+      if (o.time > 1.54) {
         o.mode = 'stand';
         o.time = 0;
       }
     } else if (o.mode === 'stand' || o.mode === 'return') {
-      let t = step(0, 1.29, o.time);
+      let t = clamp(o.time / 1.88);
       if (o.mode === 'return') t = 1 - t;
-      o.stand = t;
-      o.x = mix(bedroomSpot.x, bedside.x, t);
-      o.z = mix(bedroomSpot.z, bedside.z, t);
-      o.yaw = -PI * 0.5 * (1 - t);
-      if (o.time >= 1.29) {
+      leaveBed(o, bed, t);
+      if (o.time >= 1.88) {
         o.mode = t > 0.5 ? 'chase' : 'rest';
         o.time = 0;
         o.repath = 0;
@@ -795,57 +915,88 @@ export class Game {
       }
     } else if (o.mode === 'chase' || o.mode === 'home') {
       const goingHome = o.mode === 'home',
-        goal = goingHome ? bedside : c;
+        goal = goingHome ? this.bedside : c;
       const d = dist(c, o);
-      const see =
-        d < 2.79 &&
-        visible(
-          c,
-          o,
-          0.012,
-          solids.filter((b) => b.wall && b.h > 1.63)
-        );
+      // On recognising the cat, finish braking, look down and recover balance
+      // before setting off. Keep looking at the spot even if the cat bolts.
+      if (goingHome && o.time < o.observe) {
+        stepToward(o, o.route[0] || o, dt, 0, null, o.lastSeen);
+        const hold = 1 - step(o.observe - 0.54, o.observe - 0.12, o.time);
+        o.checking = damp(o.checking, hold, 10, dt);
+        o.gesture = o.hold * (1 - step(0.096, 0.578, o.time));
+        return;
+      }
+      const toCat = angleDiff(o.yaw, Math.atan2(c.x - o.x, c.z - o.z));
+      const see = d < 3.712 && (d < 1.13 || Math.abs(toCat) < 1.82) && visible(c, o, 0.019, this.opaque);
       o.repath -= dt;
       if (o.repath <= 0) {
         o.route = pathfind(o, goal);
-        o.repath = goingHome ? 0.96 : 0.41;
+        if (goingHome && o.route.length && dist(o.route[o.route.length - 1], goal) < 0.447) {
+          // The final grid cell can be just beyond the bedside. Stop at
+          // the actual foot mark to avoid a needless turn back to that cell.
+          const from = o.route[o.route.length - 2] || o;
+          if (visible(from, goal, 0.236)) o.route[o.route.length - 1] = goal;
+          else o.route.push(goal);
+        }
+        o.repath = goingHome ? 0.87 : 0.312;
       }
-      while (o.route.length && dist(o, o.route[0]) < 0.109) o.route.shift();
-      const next = o.route[0] || goal,
-        near = see && d < 0.89;
-      const speed = goingHome ? 1.49 : near ? 0 : o.time < 0.48 ? 0.86 : 1.67;
-      o.speed = damp(o.speed, o.route.length ? speed : 0, 8.5, dt);
-      o.yaw = dampAngle(o.yaw, Math.atan2(next.x - o.x, next.z - o.z), 9.4, dt);
-      if (o.route.length) {
-        let f = clamp((o.speed * dt) / (dist(o, next) || 0.001));
-        o.x = mix(o.x, next.x, f);
-        o.z = mix(o.z, next.z, f);
-      }
-      o.checking = damp(o.checking, see && !goingHome ? 1 : 0, 4, dt);
-      if (goingHome && dist(o, bedside) < 0.42) {
+      while (o.route.length > 1 && dist(o, o.route[0]) < 0.093) o.route.shift();
+      const next = o.route[0] || o;
+      const near = see && d < 0.693;
+      let wanted = goingHome ? 1.442 : near ? 0 : 1.902 + 0.481 * step(3.5, 8.16, d);
+      if (!goingHome) wanted *= 0.762 + 0.238 * step(0.06, 0.548, o.time);
+      if (!goingHome && see) wanted *= step(0.489, 1.521, d);
+      const settle = goingHome && dist(o, this.bedside) < 0.027;
+      if (settle || !o.route.length) wanted = 0;
+      const face = goingHome ? { x: this.bedside.x, z: this.bedside.z + 1 } : c;
+      stepToward(o, next, dt, wanted, o.route[1], face);
+      o.checking = damp(o.checking, see && !goingHome ? 1 : 0, 4.81, dt);
+      if (settle && Math.abs(angleDiff(o.yaw, 0)) < 0.042 && o.speed < 0.112) {
         o.mode = 'return';
         o.time = 0;
         o.speed = 0;
+        o.motion = 0;
+        o.turning = 0;
         o.repath = 0;
       } else if (!goingHome) {
-        if (see && c.napTime >= 1.03) {
+        o.observed = see && c.napTime > 0.424 ? o.observed + dt : 0;
+        const fooled = see && c.napTime >= 1.03 && (d < 1.69 || o.observed > 1.19);
+        // Brake, turn and lower a hand. A last-second sidestep, meow or
+        // nap can still interrupt the attempt until the fingers make contact.
+        const attempt =
+          see &&
+          d < 0.824 &&
+          Math.abs(toCat) < 0.481 &&
+          o.speed < 0.435 &&
+          c.napTime === 0 &&
+          o.caughtCD <= 0 &&
+          o.time > 0.153 &&
+          clearReach(o, c);
+        if (attempt && o.reach === 0) {
+          o.arm = sin(toCat) > 0 ? 1 : -1;
+          o.lastSeen = { x: c.x, y: c.y, z: c.z };
+        }
+        o.reach = clamp(o.reach + (attempt ? dt : -dt * 1.52), 0, 1.026);
+        o.gesture = step(0.097, 0.637, o.reach);
+        if (attempt) {
+          const spot = o.lastSeen;
+          const aim = 1 - step(0.241, 0.587, o.reach);
+          spot.x = damp(spot.x, c.x, aim * 14, dt);
+          spot.y = damp(spot.y, c.y, aim * 14, dt);
+          spot.z = damp(spot.z, c.z, aim * 14, dt);
+          if (o.reach >= 1.026) o.caughtCD = 1.164;
+        }
+        if (fooled) {
+          o.lastSeen = { x: c.x, y: c.y, z: c.z };
+          o.reach = 0;
+          o.observe = 1.306;
+          o.hold = o.gesture;
           this.award(210, '装睡成功');
           this.objective('hide');
           this.evaded++;
           this.noise = 0;
           this.event('trick');
           o.fooled = true;
-          o.mode = 'home';
-          o.time = 0;
-          o.repath = 0;
-        } else if (near && c.napTime === 0 && o.caughtCD <= 0 && o.time > 0.7) {
-          this.event('caught');
-          c.slow = 0.66;
-          this.bump = 0.69;
-          this.score = Math.max(0, this.score - 45);
-          this.noise = 5;
-          this.comboTime = 0;
-          this.combo = 0;
           o.mode = 'home';
           o.time = 0;
           o.repath = 0;
@@ -858,6 +1009,31 @@ export class Game {
       }
     }
   }
+  tryCatch() {
+    const o = this.owner,
+      c = this.player;
+    if (
+      o.mode !== 'chase' ||
+      o.caughtCD > 0 ||
+      o.gesture < 0.33 ||
+      c.napTime > 0 ||
+      !palmContact(this.person, o.arm, c)
+    )
+      return;
+    this.event('caught');
+    c.slow = 0.66;
+    c.stumble = Math.max(0.273, c.stumble);
+    this.bump = 0.69;
+    this.score = Math.max(0, this.score - 45);
+    this.noise = 5;
+    this.comboTime = this.combo = 0;
+    o.reach = 0;
+    o.observe = 0.965;
+    o.hold = o.gesture;
+    o.mode = 'home';
+    o.time = 0;
+    o.repath = 0;
+  }
   finish() {
     this.frenzy = 0;
     this.phase = 'inspect';
@@ -865,49 +1041,123 @@ export class Game {
     this.inspectTime = 0;
     this.hint = null;
     this.finalRank = this.rank;
-    const order = [...this.cats].sort((a, b) => b.s - a.s);
-    this.cats.forEach((c, i) => {
-      c.arrival = { x: clamp(c.x, -1.48, 1.66), z: clamp(c.z, 4.1, 7.11), y: c.y, angle: c.angle };
-      c.goal = { x: [-0.18, -1.02, 0.53, 1.24][i], z: i === 0 ? 4.77 : 4.95 + (i % 2) * 0.126 };
-      c.arrival.rank = order.indexOf(c) + 1;
-      c.finish = c.finish || 0;
-    });
     this.event('finish', { rank: this.rank });
   }
+  coast(cat, dt) {
+    // Keep moving beyond the line with a real landing if the cat jumped.
+    const v = cat.speed;
+    cat.speed = damp(v, 0, 5.931, dt);
+    const delta = (v + cat.speed) * 0.5 * dt;
+    cat.z -= delta;
+    cat.angle = dampAngle(cat.angle, 0, 9, dt);
+    cat.lean = damp(cat.lean, 0, 7.81, dt);
+    cat.phase = mod(cat.phase + delta / strideLength(cat.speed), 1);
+    cat.travel = cat.speed;
+    if (!cat.ground) {
+      cat.vy -= gravity * dt;
+      cat.y = Math.max(0, cat.y + cat.vy * dt);
+      cat.ground = cat.y === 0;
+      cat.jump = clamp(cat.y * 1.57);
+      if (cat.ground) {
+        cat.vy = 0;
+        cat.land = 0.18;
+      }
+    }
+    if (cat.speed < 0.17 && cat.ground && cat !== this.player) cat.nap = damp(cat.nap, 1, 4.3, dt);
+  }
+  gather() {
+    // A cut to a few moments later. All runners have arrived, with the
+    // camera on the opposite side of the room from the approaching human.
+    this.staged = true;
+    const stages = [
+      [1.974, 0.384, 0.084],
+      [-1.778, 0.359, -0.25],
+      [1.899, 0.136, 0.223],
+      [1.561, 0.31, 0.196],
+    ];
+    const [x, z, goal] = stages[this.map];
+    this.inspectionSpot = { x: goal, z: 3.13 };
+    const route = pathfind({ x, z }, this.inspectionSpot);
+    if (route.length && dist(route[route.length - 1], this.inspectionSpot) < 0.362)
+      route[route.length - 1] = this.inspectionSpot;
+    const next = route[0] || this.inspectionSpot;
+    Object.assign(this.owner, {
+      mode: 'inspect',
+      x,
+      z,
+      sit: 1,
+      stand: 1,
+      yaw: Math.atan2(next.x - x, next.z - z),
+      speed: 1.065,
+      motion: 1.065,
+      turning: 0,
+      checking: 0,
+      surprise: 0,
+      recoil: 0,
+      route,
+    });
+    this.cats.forEach((cat, i) => {
+      const x = [-0.159, -0.795, 0.413, 0.982][i];
+      const z = i === 0 ? 4.569 : 4.715 + 0.115 * (i % 2);
+      const length = i === 0 ? 0.112 : cat.finish ? 0.138 : 0.53 + 0.171 * i;
+      const duration = i === 0 ? 0.426 : 0.57 + i * 0.141;
+      Object.assign(cat, {
+        x,
+        z: z + length,
+        y: 0,
+        floor: 0,
+        vy: 0,
+        ground: true,
+        jump: 0,
+        nap: 0,
+        speed: (2 * length) / duration,
+        swipe: 0,
+        speak: 0,
+        stumble: 0,
+        angle: 0,
+        lean: 0,
+        land: 0,
+        arrival: { z, length, duration },
+      });
+    });
+  }
   inspect(dt, input) {
+    this.finishTime += dt;
+    this.transition = step(0.036, 0.307, this.finishTime) * (1 - step(0.361, 0.676, this.finishTime));
+    if (!this.staged) {
+      if (this.finishTime < 0.333) {
+        for (const cat of this.cats) if (cat.finish) this.coast(cat, dt);
+        return;
+      }
+      this.gather();
+    }
     const t = (this.inspectTime += dt);
     const c = this.player,
       o = this.owner;
     const hiding = this.slept ? this.sleepWin : !!input.nap;
-    for (let cat of this.cats) {
-      const p = cat.arrival,
-        q = cat.goal;
-      let f = step(0.02, cat.i === 0 ? 0.57 : 1.08, t);
-      cat.x = mix(p.x, q.x, f);
-      cat.z = mix(p.z, q.z, f);
-      cat.y = p.y * (1 - f);
-      cat.floor = 0;
-      cat.speed = 2.66 * (1 - f);
-      cat.phase = mod(cat.phase + dt * cat.speed, 1);
-      cat.lean = 0;
-      cat.angle = dampAngle(cat.angle, cat.i === 0 ? 0 : -0.1 * cat.x, 6, dt);
-      cat.jump = 0;
-      cat.swipe = cat.speak = 0;
-      cat.stumble = 0;
-      cat.nap = damp(cat.nap, cat.i ? (t > 0.83 + cat.i * 0.06 ? 1 : 0) : hiding ? 1 : 0, 7.5, dt);
+    for (const cat of this.cats) {
+      const { z, length, duration } = cat.arrival;
+      const f = clamp(t / duration);
+      const prev = cat.z;
+      cat.z = z + length * (1 - f) ** 2;
+      const distance = prev - cat.z;
+      cat.speed = distance / dt;
+      cat.phase = mod(cat.phase + distance / strideLength(cat.speed), 1);
+      cat.angle = dampAngle(cat.angle, -cat.x * 0.186, 4.547, dt);
+      const curl = cat.i ? t > duration - 0.072 : hiding;
+      cat.nap = damp(cat.nap, curl ? 1 : 0, 6.37, dt);
     }
-    const walk = step(0.4, this.inspectLimit - 1.27, t);
-    Object.assign(o, {
-      mode: 'inspect',
-      x: mix(2.87, 0.53, walk),
-      z: mix(2.21, 3.35, walk),
-      sit: 1,
-      stand: 1,
-      yaw: mix(-1.33, -0.38, walk),
-      speed: walk > 0.01 && walk < 1 ? 0.99 : 0,
-      checking: step(3.1, 4.44, t),
-      surprise: 0,
-    });
+    const leaving = this.sleepWin && this.verdictTime > 0.843;
+    if (leaving) {
+      const sign = this.map === 1 ? -1 : 1;
+      const away = { x: o.x + 0.948 * sign, z: o.z - 0.271 };
+      stepToward(o, away, dt, 1.166 * step(1.128, 1.486, this.verdictTime), null, away);
+    } else {
+      while (o.route.length > 1 && dist(o, o.route[0]) < 0.078) o.route.shift();
+      const next = o.route[0] || this.inspectionSpot;
+      stepToward(o, next, dt, dist(o, this.inspectionSpot) < 0.033 ? 0 : 1.581, o.route[1], c);
+    }
+    o.checking = step(1.34, 2.362, t) * (1 - step(0.328, 0.863, this.verdictTime));
     if (!this.slept) {
       c.napTime = hiding ? c.napTime + dt : 0;
       this.noise = damp(this.noise, hiding ? 0 : 92, hiding ? 2.1 : 1.2, dt);
@@ -921,12 +1171,11 @@ export class Game {
         } else this.bump = 1;
       }
     } else {
-      if (t >= 2.15) this.verdictTime += dt;
-      if (this.sleepWin) {
-        o.yaw += step(0.46, 1.42, this.verdictTime) * 1.77;
-        o.checking *= 1 - step(0.2, 1, this.verdictTime);
-      } else o.surprise = sin(clamp(this.verdictTime / 1.34) * PI);
-      if (this.verdictTime > 1.77) {
+      if (t >= 2.653) this.verdictTime += dt;
+      if (!this.sleepWin) o.surprise = sin(clamp(this.verdictTime / 1.34) * PI);
+      if (!this.sleepWin && this.verdictTime >= 1.288 && this.verdictTime - dt < 1.288)
+        this.event('meow', { skin: this.skin });
+      if (this.verdictTime > 2.352) {
         this.phase = 'result';
         this.score += [0, 400, 245, 145, 75][this.finalRank];
         this.event('result', { stats: this.summary() });
@@ -935,6 +1184,7 @@ export class Game {
   }
   summary() {
     return {
+      map: this.map,
       score: this.score,
       rank: this.finalRank || this.rank,
       time: this.elapsed,
@@ -962,6 +1212,7 @@ export class Game {
   }
   step(dt, input = {}) {
     if (this.paused || this.phase === 'result' || this.phase === 'menu') return;
+    if (mapId !== this.map) selectMap(this.map);
     this.time += dt;
     this.bump = Math.max(0, this.bump - dt * 2.28);
     this.comboFlash = Math.max(0, this.comboFlash - dt);
@@ -974,7 +1225,7 @@ export class Game {
       }
       if (digit === 0) {
         this.phase = 'playing';
-        this.event('go');
+        this.event('go', { skin: this.skin });
       }
       if (this.countdown > 0.15) {
         this.pressed = {};
@@ -983,33 +1234,42 @@ export class Game {
       return;
     }
     if (this.phase === 'inspect') {
+      this.dynamics.step(dt);
       this.inspect(dt, input);
+      this.solvePerson(dt);
       return;
     }
     this.elapsed += dt;
     this.comboTime = Math.max(0, this.comboTime - dt);
     if (!this.comboTime) this.combo = 0;
     this.noise = Math.max(0, this.noise - dt * 1.68);
-    this.robots = vacuums(this.elapsed);
+    moveVacuums(this.robots, this.owner, dt);
     this.frenzy = Math.max(0, this.frenzy - dt);
     this.remoteCD = Math.max(0, this.remoteCD - dt);
-    this.looseCans(dt);
+    this.dynamics.step(dt);
     if (this.tv) this.addNoise(5.8 * dt);
     const race = this.mode === 'race',
       c = this.player;
     for (let cat of this.cats) {
+      cat.beforeX = cat.x;
+      cat.beforeZ = cat.z;
       this.advance(dt, cat);
       if (cat.finish > 0) {
-        cat.speed = damp(cat.speed, 0, 9, dt);
-        cat.nap = damp(cat.nap, 1, 5, dt);
+        this.coast(cat, dt);
         continue;
       }
       if (!race && cat === c) this.freeMove(dt, cat, input);
       else this.raceMove(dt, cat, input);
       this.physics(dt, cat);
     }
-    if (race) this.separate();
     this.tickOwner(dt);
+    this.solvePerson(dt);
+    if (!race) {
+      this.tryCatch();
+      watchNearby(this, dt);
+    }
+    resolveActors(this, dt);
+    this.footfalls();
     if (race && !this.loud && this.noise >= 99.82) {
       this.loud = true;
       this.frenzy = 1.92;

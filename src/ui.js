@@ -1,8 +1,21 @@
-import { icon, logo, face } from './art.js';
-import { coats } from './fur.js';
-import { taskList, difficulty } from './game.js';
+import { icon, logo, face, photo } from './art.js';
+import { coats } from './coats.js';
+import { taskList, difficulty, resident } from './game.js';
 import { clamp, mod, timeText, dist, PI } from './math.js';
-import { rooms, walls, track, trackLength, bed, desk } from './level.js';
+import {
+  rooms,
+  walls,
+  track,
+  trackLength,
+  bed,
+  desk,
+  maps,
+  bounds,
+  mapId,
+  recordKey,
+  room,
+  course,
+} from './level.js';
 
 const $ = (q) => document.getElementById(q);
 const key = (k, lab) => '<span class="key"><kbd>' + k + '</kbd>' + lab + '</span>';
@@ -12,7 +25,6 @@ const tool = (cmd, ic, name, cl = '') =>
   `<button type="button" aria-label="${name}" title="${name}" class="tool ${cl}" data-cmd="${cmd}">${icon(ic)}</button>`;
 const radio = (name, items, current) =>
   `<div class="switches">${items.map(([value, label]) => `<button type="button" class="switch" data-cmd="${name}-${value}" aria-pressed="${value === current}">${label}</button>`).join('')}</div>`;
-const recordKey = (s) => 'record' + s.level + '_' + s.laps;
 const binding = (k, label) =>
   `<div class="binding"><span>${label}</span><b>${k
     .split('/')
@@ -20,7 +32,8 @@ const binding = (k, label) =>
     .join('')}</b></div>`;
 
 export class UI {
-  constructor(callback, settings, touch) {
+  constructor(callback, settings, touch, lite = false) {
+    this.lite = lite;
     this.root = $('overlay');
     this.callback = callback;
     this.settings = settings;
@@ -36,6 +49,7 @@ export class UI {
         <div class="menuBody">
           <h1>${logo()}</h1>
           <div class="modes">
+            <button type="button" class="mapSelect" data-cmd="maps" id="selectMap" aria-label="选择地图"></button>
             ${action('race', 'flag', '开始竞速', true)}
             ${action('free', 'compass', '自由探索')}
           </div>
@@ -74,7 +88,25 @@ export class UI {
     b.innerHTML = icon(on ? 'vol' : 'mute');
     b.setAttribute('aria-label', on ? '关闭声音' : '打开声音');
   }
+  mapsPanel() {
+    const s = this.settings;
+    const choices = maps.map((m, i) => {
+      const best = s.records[recordKey({ ...s, map: i })];
+      return `<button type="button" class="location" data-cmd="map-${i}" aria-pressed="${s.map === i}">${photo(i)}
+      <span class="timeOfDay">${m.time}</span>
+      <span class="sceneName"><b>${m.name}</b><span>${m.location} · ${m.label} · ${m.metres} m</span></span>
+      ${best ? '<small>' + icon('cup') + timeText(best) + '</small>' : ''}
+      ${s.map === i ? '<i>' + icon('check') + '</i>' : ''}</button>`;
+    });
+    this.panel('maps', '<div class="locations">' + choices.join('') + '</div>', '选择地图', 'LOCATIONS');
+  }
   label() {
+    const m = maps[this.settings.map];
+    $('selectMap').innerHTML =
+      photo(this.settings.map) +
+      `<span class="currentPlace"><b>${m.name}</b><span>${m.location} · ${m.metres} m</span></span><span class="change">切换地图</span>` +
+      icon('next');
+    $('selectMap').setAttribute('aria-label', '切换地图，当前为' + m.name);
     const best = this.settings.records[recordKey(this.settings)];
     $('record').innerHTML = best ? `${icon('cup')}<span>最佳成绩</span><b>${timeText(best)}</b>` : '';
   }
@@ -110,7 +142,7 @@ export class UI {
   }
   help(back = 'close') {
     const intro = this.touch
-      ? '竞速时猫咪沿赛道自动跑。自由探索时用左侧摇杆移动，滑动空白处转动视角。'
+      ? '竞速时猫咪会自动跑。左下方按住任意空白处都能控制方向。自由探索时，右手滑动转视角，双击空白处回正。'
       : '竞速时会自动沿赛道奔跑。自由探索时按住鼠标拖动视角，按 Q 回到猫咪身后。';
     const bindings = this.touch
       ? [
@@ -136,14 +168,14 @@ export class UI {
     this.panel(
       'help',
       `
-      <p class="lead">${intro}</p>
+      <p class="lead">${this.lite ? '俯视模式下，金色脚圈标记你的猫。' : ''}${intro}</p>
       <div class="bindings">
         ${bindings.map((pair) => binding(...pair)).join('')}
       </div>
       <div class="tips">
-        <div>${icon('fish')}<span>小鱼干补充体力。${this.touch ? '竞速时把摇杆向上推也能冲刺。' : '竞速时按住 W 也可冲刺，按 S 减速。'}</span></div>
+        <div>${icon('fish')}<span>小鱼干补充体力。${this.touch ? '竞速时向上推摇杆也能冲刺，自由探索时把摇杆推过外圈即可加速。' : '竞速时按住 W 也可冲刺，按 S 减速。'}</span></div>
         <div>${icon('claw')}<span>挥爪能拍落小物件，也能向其他猫抢位。</span></div>
-        <div>${icon('sleep')}<span>跳上床或在床边喵叫能吵醒主人。冲线后按住装睡，等主人走开。</span></div>
+        <div>${icon('sleep')}<span>在${room(bed.x, bed.z)}跳上床，或在床边喵叫来吵醒${resident()}。冲线后按住装睡。</span></div>
       </div>
       <button class="solid primary" data-cmd="${back}">知道了</button>`,
       '怎么玩',
@@ -198,7 +230,7 @@ export class UI {
         radio(
           'night',
           [
-            [1, '深夜'],
+            [1, '自然'],
             [0, '明亮'],
           ],
           Number(s.night)
@@ -217,6 +249,7 @@ export class UI {
         )
       )}
       ${line('操作提示', toggle('tips', s.tips))}
+      ${!inGame && (!__LITE__ || location.protocol !== 'file:') ? line('视角模式', '<button class="switch" data-cmd="renderer">' + (this.lite ? '尝试 3D 跟拍' : '切到轻量俯视') + '</button>') : ''}
     </div>
     <button class="solid primary" data-cmd="${inGame ? 'pause' : 'close'}">完成</button>`,
       '游戏设置',
@@ -231,6 +264,7 @@ export class UI {
       <div class="pauseMeta">${icon('clock')}${timeText(game.elapsed)}<i></i>${game.mode === 'race' ? game.lap + ' / ' + game.laps + ' 圈 · ' + difficulty[game.level].title : game.room}</div>
       <div class="pauseBtns">
         ${action('resume', 'play', '继续游戏', true, false)}
+        ${this.lite ? '' : action('photo', 'camera', '拍照模式', false, false)}
         ${action('restart', 'restart', game.mode === 'race' ? '重新比赛' : '重新探索', false, false)}
         ${action('home', 'home', '返回主页', false, false)}
       </div>
@@ -248,7 +282,7 @@ export class UI {
     const s = stats;
     $('hud').hidden = true;
     const stat = (name, n) => '<div><b>' + n + '</b><span>' + name + '</span></div>';
-    const headline = ['', '午夜冠军', '飞毛腿亚军', '闪电季军', '顺利完赛'][s.rank];
+    const headline = ['', maps[s.map].name + '冠军', '飞毛腿亚军', '闪电季军', '顺利完赛'][s.rank];
     this.panel(
       'result',
       `
@@ -256,7 +290,7 @@ export class UI {
       <div><p class="eyebrow">${s.laps} 圈 · ${difficulty[s.level].title} · 第 ${s.rank} 名</p><h2>${headline}</h2>
       <div class="stars">${[0, 1, 2, 3, 4].map((i) => '<span class="' + (i < s.stars ? 'lit' : '') + '">' + icon('star') + '</span>').join('')}</div></div></div>
       <div class="finalTime"><b>${timeText(s.time)}</b>${isBest ? '<span>新纪录</span>' : ''}</div>
-      <p class="verdict">${icon(s.sleepWin ? 'sleep' : 'eye')}${s.sleepWin ? '装睡成功，主人放下了戒心' : '装睡慢了一步，被主人抓了个正着'}</p>
+      <p class="verdict">${icon(s.sleepWin ? 'sleep' : 'eye')}${s.sleepWin ? '装睡成功，' + resident() + '放下了戒心' : '装睡慢了一步，被' + resident() + '抓了个正着'}</p>
       <div class="stats">
         ${stat('捣蛋分', s.score)}${stat('打翻物品', s.broken)}${stat('最高连击', s.maxCombo)}${stat('小鱼干', s.fish)}
       </div>
@@ -266,7 +300,7 @@ export class UI {
       ''
     );
   }
-  begin(game) {
+  begin(game, cinema = false) {
     this.close();
     $('menu').hidden = true;
     $('hud').hidden = false;
@@ -275,16 +309,17 @@ export class UI {
     if (game.replay) {
       $('hud').className = 'cinema';
       $('hud').innerHTML = `<div id="replayBar">
-        <div class="replayStatus">${icon('video')} 本局回放 <b id="replayTimer"></b></div>
+        <div class="replayStatus">${icon('video')} 本局回放 <b id="replayTimer"></b>${this.lite ? '' : tool('photo', 'camera', '拍照模式 (G)', 'snapPhoto')}</div>
         <div class="replayBtns">
           <button data-cmd="toggle" id="replayToggle"></button>
-          <button data-cmd="angle" id="replayAngle"></button>
+          <button data-cmd="film" id="replayFilm" title="${this.lite ? '跳跃慢镜' : '电影镜头'} (B)">${icon('video')}${this.lite ? '慢镜' : '电影'}</button>
+          <button data-cmd="angle" id="replayAngle" title="${this.lite ? '切换远近' : '切换正面和跟拍'} (V)"></button>
           <button data-cmd="hide" title="点画面恢复显示">${icon('eye')}净屏</button>
           <button data-cmd="back">${icon('x')}退出</button>
         </div>
         <div class="seek"><i id="replayFill"></i></div>
       </div><div id="screenTip" hidden>点画面恢复显示</div>`;
-      this.replayTools(false, false);
+      this.replayTools(false, false, cinema);
       return;
     }
     this.hintKey = '';
@@ -336,17 +371,19 @@ export class UI {
     bar.hidden = !bar.hidden;
     $('screenTip').hidden = !bar.hidden;
   }
-  replayTools(paused, front) {
+  replayTools(paused, front, cinema) {
+    $('replayFilm').setAttribute('aria-pressed', String(!!cinema));
     $('replayBar').hidden = false;
     $('screenTip').hidden = true;
     $('replayToggle').innerHTML = icon(paused ? 'play' : 'pause') + (paused ? '继续' : '暂停');
-    $('replayAngle').innerHTML = icon('camera') + (front ? '跟拍' : '正面');
+    $('replayAngle').innerHTML =
+      icon('camera') + (this.lite ? (front ? '近景' : '远景') : front ? '跟拍' : '正面');
   }
   controls(race) {
     if (this.touch) {
       const pad = (action, ic, label) =>
         `<button class="pad pad-${action}" data-press="${action}" aria-label="${label}">${icon(ic)}<span>${label}</span></button>`;
-      return `<div class="stick" id="stick" data-press="stick"><div></div><span></span></div>
+      return `<div class="stick" id="stick" data-press="stick" aria-label="移动摇杆"><div></div><span></span></div>
         ${pad('boost', 'bolt', '冲刺')}${pad('jump', 'jump', '跳跃')}${pad('paw', 'claw', '挥爪')}${pad('meow', 'chat', '喵叫')}${!race ? pad('nap', 'sleep', '装睡') : ''}`;
     }
     return `<div class="guide">${race ? key('A D', '闪避') : key('WASD', '移动') + key('拖动', '视角')}${key('Shift', '冲刺')}${key('空格', '跳跃')}${key('E', '挥爪')}${key('F', '喵叫')}${race ? '' : key('C', '装睡')}</div>`;
@@ -370,11 +407,13 @@ export class UI {
     c.fillStyle = 'rgba(16,19,36,.86)';
     c.fillRect(0, 0, 340, 340);
     c.translate(170, 170);
-    c.scale(13.7, 13.7);
-    c.translate(-5.95, -0.3);
+    const { xmin, xmax, zmin, zmax } = bounds;
+    const scale = 303 / Math.max(xmax - xmin, zmax - zmin);
+    c.scale(scale, scale);
+    c.translate(-(xmin + xmax) * 0.5, -(zmin + zmax) * 0.5);
     const colors = ['#484557', '#514450', '#474357', '#374857', '#524752', '#3c475a'];
     rooms.forEach(([a, b, z, d], i) => {
-      c.fillStyle = colors[i];
+      c.fillStyle = colors[i % colors.length];
       c.fillRect(a, z, b - a, d - z);
     });
     c.fillStyle = '#9c8e8a';
@@ -401,16 +440,14 @@ export class UI {
       c.fillRect(bed.x - bed.w / 2, bed.z - bed.d / 2, bed.w, bed.d);
       c.fillStyle = '#879bc2';
       c.fillRect(desk.x - desk.w / 2, desk.z - desk.d / 2, desk.w, desk.d);
-      c.font = 'bold 1.26px sans-serif';
-      c.fillStyle = '#fff9e0be';
+      c.font = 'bold ' + 15.7 / scale + 'px sans-serif';
+      c.fillStyle = '#fff9e0ce';
       c.textAlign = 'center';
-      for (const [x, z, name] of [
-        [0.15, -4.46, '客厅'],
-        [0.19, 7.63, '餐厅'],
-        [12.17, -2.25, '卧室'],
-        [10.62, 8.18, '书房'],
-      ])
-        c.fillText(name, x, z);
+      c.textBaseline = 'middle';
+      for (const [a, b, z, d, name] of rooms) {
+        if ((b - a) * scale < name.length * 15.5 - 6 || (d - z) * scale < 28) continue;
+        c.fillText(name, (a + b) * 0.5, (z + d) * 0.5);
+      }
     }
   }
   minimap(game) {
@@ -418,14 +455,16 @@ export class UI {
     c.drawImage(this.baseMap, 0, 0);
     c.save();
     c.translate(170, 170);
-    c.scale(13.7, 13.7);
-    c.translate(-5.95, -0.3);
+    const { xmin, xmax, zmin, zmax } = bounds;
+    const scale = 303 / Math.max(xmax - xmin, zmax - zmin);
+    c.scale(scale, scale);
+    c.translate(-(xmin + xmax) * 0.5, -(zmin + zmax) * 0.5);
     function dot(p, col, r) {
       c.fillStyle = col;
       c.strokeStyle = '#151524';
       c.lineWidth = 0.155;
       c.beginPath();
-      c.arc(p.x, p.z, r, 0, 2 * PI);
+      c.arc(p.x, p.z, (r * 13.7) / scale, 0, 2 * PI);
       c.fill();
       c.stroke();
     }
@@ -447,6 +486,7 @@ export class UI {
     const p = game.player;
     c.translate(p.x, p.z);
     c.rotate(-p.angle);
+    c.scale(13.7 / scale, 13.7 / scale);
     c.fillStyle = '#fff';
     c.strokeStyle = '#161725';
     c.lineWidth = 0.25;
@@ -496,15 +536,15 @@ export class UI {
           '<b>' +
           (e.digit || '出发！') +
           '</b>' +
-          (e.digit ? '<small>午夜巡回赛 · ' + game.laps + ' 圈</small>' : '');
-        c.count.className = e.digit ? '' : 'go';
+          (e.digit ? '<small>' + maps[game.map].name + ' · ' + game.laps + ' 圈</small>' : '');
+        c.count.className = e.digit ? (e.digit === 3 && this.settings.shake ? 'closeUp' : '') : 'go';
         break;
       }
       case 'lap':
         this.banner('第 ' + e.lap + ' 圈');
         break;
       case 'wake':
-        this.toast('主人醒了！', 'noise', 'danger', 2.12);
+        this.toast(resident() + '醒了！', 'noise', 'danger', 2.12);
         break;
       case 'pass':
         this.toast('升至第 ' + e.rank + ' 名', 'fast', 'golden', 1.04);
@@ -516,7 +556,12 @@ export class UI {
         this.toast('噪音拉满 · 加速！', 'fast', 'golden', 1.82);
         break;
       case 'tv':
-        this.toast(e.on ? '电视打开了' : '电视已关闭', 'vol', 'golden', 1.31);
+        this.toast(
+          e.on ? (mapId === 3 ? '投影亮了' : '电视打开了') : mapId === 3 ? '投影已关闭' : '电视已关闭',
+          'vol',
+          'golden',
+          1.31
+        );
         break;
       case 'award':
         this.float(e);
@@ -546,7 +591,7 @@ export class UI {
       p = game.player;
     const race = game.mode === 'race',
       owner = game.owner;
-    const nap = game.phase === 'inspect' || game.phase === 'result';
+    const nap = game.staged;
     const playing = game.phase === 'playing';
     let text = '';
     const tb = this.touch;
@@ -556,7 +601,7 @@ export class UI {
       const name =
         ob.key === 'bed'
           ? '跳上床'
-          : ob.name === '书房窗台' || ob.key === 'desk'
+          : ob.name.includes('窗台') || ob.key === 'desk'
             ? '跃上窗台'
             : '跳过' + ob.name;
       text = `<div class="callout ${h.near < 0.51 ? 'now' : ''}">${tb ? icon('jump') : '<kbd>空格</kbd>'}${name}</div>`;
@@ -567,12 +612,17 @@ export class UI {
       if (danger)
         text = '<div class="callout warning">' + (tb ? '按住装睡' : '按住 <kbd>C</kbd> 装睡') + '</div>';
       else if (this.settings.tips && owner.mode === 'asleep' && dist(owner, p) < 2.37)
-        text = '<div class="callout">' + (tb ? icon('chat') : '<kbd>F</kbd>') + ' 喵叫，吵醒主人</div>';
-      else if (this.settings.tips && Math.hypot(p.x - 0.09, p.z + 3.878) < 0.694 && p.y > 0.19)
+        text =
+          '<div class="callout">' +
+          (tb ? icon('chat') : '<kbd>F</kbd>') +
+          ' 喵叫，吵醒' +
+          resident() +
+          '</div>';
+      else if (this.settings.tips && dist(p, course.remote) < 0.714 && p.y > 0.19)
         text =
           '<div class="callout">' +
           (tb ? icon('claw') : '<kbd>E</kbd>') +
-          (game.tv ? ' 关电视' : ' 拍遥控器') +
+          (game.tv ? (mapId === 3 ? ' 关投影' : ' 关电视') : ' 拍遥控器') +
           '</div>';
       else if (this.settings.tips && !text && game.elapsed < 4.1)
         text =
@@ -586,7 +636,7 @@ export class UI {
       if (this.napKey !== 'hold') {
         this.napKey = 'hold';
         c.challenge.hidden = false;
-        c.challenge.innerHTML = `<div>主人来检查了！<b id="secs"></b></div>
+        c.challenge.innerHTML = `<div>${resident()}来检查了！<b id="secs"></b></div>
           <button data-press="nap" class="hold">${icon('sleep')}<span>按住 ${tb ? '' : '<kbd>C</kbd>'} 装睡</span><i id="holdFill"></i></button>`;
       }
       $('secs').textContent = Math.ceil(Math.max(0, game.inspectLimit - game.inspectTime)) + 's';
@@ -672,7 +722,7 @@ export class UI {
       } else a.q.style.opacity = clamp(a.lifetime * 4.33);
     }
     const o = game.owner,
-      visible = (!race || game.room === '卧室' || inspecting) && dist(o, p) < 6.1;
+      visible = (!race || game.room === room(bed.x, bed.z) || inspecting) && dist(o, p) < 6.1;
     const pt = race
       ? view.project(
           o.x + (1 - o.stand) * (1 - o.sit) * 0.78,
@@ -680,8 +730,8 @@ export class UI {
           o.z
         )
       : view.ownerHead();
-    c.ownerBubble.hidden = (!pt.visible || !visible) && !inspecting;
-    if (inspecting && game.slept && game.verdictTime > 1.26) c.ownerBubble.hidden = true;
+    c.ownerBubble.hidden = ((!pt.visible || !visible) && !game.staged) || (inspecting && !game.staged);
+    if (inspecting && game.slept && (view.reaction || game.verdictTime > 1.26)) c.ownerBubble.hidden = true;
     if (!c.ownerBubble.hidden) {
       const zzz = o.mode === 'asleep' || (o.mode === 'rest' && o.sit < 0.29);
       const mark = zzz
@@ -706,7 +756,7 @@ export class UI {
       set('ownerBubble', mark);
       c.ownerBubble.className = zzz ? '' : 'speaking';
       const side = inspecting
-        ? -innerHeight * 0.114
+        ? -Math.min(innerWidth * 0.29, innerHeight * 0.207)
         : !race && !zzz
           ? (pt.x < innerWidth * 0.71 ? 1 : -1) * Math.min(innerWidth * 0.175, innerHeight * 0.188)
           : 0;

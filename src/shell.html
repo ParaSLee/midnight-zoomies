@@ -4,14 +4,61 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#101426">
+<meta name="application-name" content="午夜猫车">
+<meta name="description" content="选四只猫中的一只，穿过雨夜公寓、日式住宅、美式住宅和校园。竞速、捣蛋，别忘了在终点装睡。">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="午夜猫车">
+<!-- TOUCHICON -->
 <title>午夜猫车 · Midnight Zoomies</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23ffc245'/%3E%3Cpath d='M10 36V12L25 22Q32 19 39 22L54 12V36A22 18 0 0 1 10 36' fill='%23141724'/%3E%3Cpath d='M17 32L28 36L23 40ZM47 32L36 36L41 40Z' fill='white'/%3E%3C/svg%3E">
 <!-- STYLES -->
 </head>
 <body>
 <main id="game"><canvas id="view" tabindex="-1" aria-label="午夜猫车 3D 游戏"></canvas><div id="overlay"></div></main>
-<div id="load"><b>午夜猫车</b><span>正在铺好赛道…</span></div>
-<noscript>请启用 JavaScript 后运行游戏。</noscript>
+<div id="load" role="status">
+  <!-- HERO -->
+  <div class="loadingCaption">
+    <b>午夜猫车</b>
+    <small>MIDNIGHT ZOOMIES</small>
+    <i></i>
+    <span>正在铺好赛道…</span>
+    <button type="button" hidden>以流畅画质重试</button>
+    <button type="button" id="liteRetry" hidden>进入轻量俯视</button>
+    <noscript>请启用 JavaScript 后重新打开游戏。</noscript>
+  </div>
+</div>
+<script>
+(function(){
+  var load=document.getElementById('load'),msg=load.querySelector('span'),retry=load.querySelector('button');
+  retry.onclick=function(){
+    var url=new URL(location.href);
+    url.searchParams.set("quality","low");
+    if(url.href===location.href)location.reload();
+    else location.replace(url.href);
+  };
+  var liteRetry=document.getElementById('liteRetry');
+  liteRetry.onclick=function(){
+    var url=new URL(location.href);
+    url.searchParams.set('lite','1');
+    location.replace(url.href);
+  };
+  function recover(){
+    if(!load.isConnected||!retry.hidden)return;
+    load.classList.add('error');
+    msg.textContent='载入时间较长。可以继续等待，或用新版浏览器开启硬件加速后重试。';
+    retry.hidden=false;
+    liteRetry.hidden=document.body.classList.contains('lite');
+  }
+  window.addEventListener('error',recover);
+  var timer=setTimeout(recover,33000);
+  window.addEventListener('game-ready',function(){
+    clearTimeout(timer);
+    window.removeEventListener('error',recover);
+  },{once:true});
+})();
+</script>
 <!-- APP -->
 </body>
 </html>

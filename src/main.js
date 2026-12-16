@@ -1,13 +1,16 @@
-import { Graphics } from './graphics.js';
+import { maps, selectMap, recordKey, bounds } from './level.js';
+import { readyTextures, releaseTextures } from './rig.js';
 import { Game } from './game.js';
-import { Director } from './director.js';
+import { FrameBlend } from './interpolate.js';
 import { Sound } from './sound.js';
 import { Input } from './input.js';
 import { Replay } from './replay.js';
+import { Film } from './film.js';
 import { UI } from './ui.js';
 import { clamp } from './math.js';
 
 const storeKey = 'midnight-zoomies.v1';
+const query = new URLSearchParams(location.search);
 const phone = matchMedia('(pointer:coarse)').matches || (navigator.maxTouchPoints > 0 && innerWidth < 1100);
 const settings = {
   sound: true,
@@ -15,6 +18,7 @@ const settings = {
   muted: false,
   night: true,
   skin: 0,
+  map: 0,
   laps: 1,
   level: 1,
   quality: phone ? 1 : 2,
@@ -30,25 +34,90 @@ try {
     }
   }
 } catch {}
+settings.map = clamp(Math.round(settings.map), 0, maps.length - 1);
 settings.skin = clamp(Math.round(settings.skin), 0, 3);
 settings.laps = clamp(Math.round(settings.laps), 1, 3);
 settings.level = clamp(Math.round(settings.level), 0, 2);
-settings.quality = clamp(Math.round(settings.quality), 0, 2);
+settings.quality = query.get('quality') === 'low' ? 0 : clamp(Math.round(settings.quality), 0, 2);
+if (Array.isArray(settings.records)) settings.records = {};
+const loader = document.querySelector('#load');
+function message(text, retry = false) {
+  loader.querySelector('span').textContent = text;
+  loader.classList.toggle('error', retry);
+  loader.querySelector('button').hidden = !retry;
+  loader.querySelector('#liteRetry').hidden = !retry || document.body.classList.contains('lite');
+}
+function showRetry() {
+  if (!loader.isConnected) document.body.append(loader);
+  message('画面暂时无法恢复。请检查浏览器的图形加速设置，或重新载入游戏。', true);
+}
 function save() {
   try {
     localStorage.setItem(storeKey, JSON.stringify(settings));
   } catch {}
 }
 
-function main() {
-  const canvas = document.querySelector('#view');
-  const g = new Graphics(canvas);
-  const view = new Director(g);
-  const sound = new Sound(settings);
+async function selectRenderer(game) {
+  let canvas = document.querySelector('#view');
+  // Trying the actual context catches browser policy, driver block lists and
+  // exhausted context slots even if the WebGL2 constructor is still present.
+  if (!__LITE__ && query.get('lite') !== '1' && window.WebGL2RenderingContext) {
+    let g;
+    try {
+      const gl = canvas.getContext('webgl2', {
+        alpha: true,
+        antialias: false,
+        powerPreference: 'high-performance',
+      });
+      if (gl && !gl.isContextLost()) {
+        const [{ Graphics }, { Director }, { PhotoMode }] = await Promise.all([
+          import('./graphics.js'),
+          import('./director.js'),
+          import('./photo.js'),
+        ]);
+        g = new Graphics(canvas, settings.quality);
+        const view = new Director(g);
+        message('正在调整光影…');
+        view.reset(game);
+        await readyTextures();
+        g.warm();
+        view.frame(game, 0, 0);
+        g.checkDevice();
+        return { canvas, g, view, PhotoMode };
+      }
+    } catch (e) {
+      console.warn('3D renderer unavailable. Starting top view.', e);
+      releaseTextures(new Set());
+      if (g) {
+        g.renderer.dispose();
+        g.renderer.forceContextLoss();
+      }
+    }
+    // A canvas with a partially created context cannot switch to 2D.
+    const other = canvas.cloneNode(false);
+    canvas.replaceWith(other);
+    canvas = other;
+  }
+  document.body.classList.add('lite');
+  canvas.setAttribute('aria-label', '午夜猫车 · 俯视模式');
+  const { Overhead } = await import('./overhead.js');
+  const view = new Overhead(canvas, settings.quality);
+  return { canvas, g: view, view };
+}
+async function main() {
+  if (__DEV__) {
+    const params = new URLSearchParams(location.search);
+    if (params.has('map')) settings.map = maps[Number(params.get('map'))] ? Number(params.get('map')) : 0;
+  }
+  selectMap(settings.map);
+  message('正在准备' + maps[settings.map].name + '…');
   const game = new Game();
+  const { canvas, g, view, PhotoMode } = await selectRenderer(game);
+  const sound = new Sound(settings);
+  const sample = new FrameBlend();
   const tape = new Replay();
   let lastResult = null;
-  const ui = new UI(command, settings, phone);
+  const ui = new UI(command, settings, phone, !!view.lite);
   const controls = new Input(game, view, ui, sound, command);
   let previous = 0,
     acc = 0,
@@ -61,14 +130,12 @@ function main() {
     testClock = false;
   const step = 1 / 90;
   function apply() {
-    const scale = [0.64, 0.829, 1][settings.quality];
-    if (g.scale !== scale) {
-      g.scale = scale;
-      g.resize();
-    }
-    g.post.quality.value = settings.quality === 0 ? 0.55 : 1;
+    if (g.budget.set(settings.quality)) g.resize();
     view.shake = settings.shake ? 1 : 0;
-    g.uniforms.lightLevel.value = settings.night ? 0 : 1;
+    if (g.lite) {
+      g.bright = !settings.night;
+      g.tips = settings.tips;
+    } else g.uniforms.lightLevel.value = settings.night ? 0 : 1;
     if (game.paused) refresh = 2;
     sound.levels();
     ui.sound();
@@ -85,7 +152,7 @@ function main() {
         endReplay();
         return;
       }
-      const k = 'record' + e.stats.level + '_' + e.stats.laps,
+      const k = recordKey(e.stats),
         best = settings.records[k];
       const improved = !best || e.stats.time < best;
       if (improved) {
@@ -101,7 +168,8 @@ function main() {
     game.replay = false;
     game.phase = 'result';
     game.paused = false;
-    view.front = false;
+    view.front = view.cinema = false;
+    view.movie = null;
     controls.clear();
     ui.results(lastResult.stats, lastResult.improved);
   }
@@ -114,18 +182,122 @@ function main() {
       tape.clear();
       lastResult = null;
     }
-    game.reset(mode, settings.skin, settings.laps, settings.level);
+    game.reset(mode, settings.skin, settings.laps, settings.level, settings.map);
     game.replay = replaying;
+    sample.reset(game);
     view.reset(game);
+    view.movie = replaying ? new Film(tape.route) : null;
+    view.cinema = replaying && settings.shake;
     if (mode === 'menu') ui.menu();
-    else ui.begin(game);
+    else ui.begin(game, view.cinema);
     canvas.focus({ preventScroll: true });
     previous = performance.now();
   }
+  let changing = false,
+    lost = false,
+    resizePending = false,
+    recoveryTimer;
+  let orientation = innerWidth > innerHeight;
+  function scheduleResize() {
+    const wide = innerWidth > innerHeight;
+    if (orientation !== wide) {
+      orientation = wide;
+      controls.clear();
+      view.photo?.fingers.clear();
+    }
+    resizePending = true;
+  }
+  const paint = () => new Promise(requestAnimationFrame);
+  async function changeMap(id) {
+    if (changing || game.mode !== 'menu' || !maps[id]) return;
+    if (id === settings.map) {
+      ui.close();
+      return;
+    }
+    changing = true;
+    controls.clear();
+    const cover = document.createElement('div');
+    cover.className = 'loadingMap';
+    cover.setAttribute('role', 'status');
+    cover.textContent = '正在进入' + maps[id].name + '…';
+    document.body.append(cover);
+    const prior = settings.map;
+    try {
+      await paint();
+      await paint();
+      settings.map = id;
+      reset();
+      await readyTextures();
+      if (!lost) {
+        await g.warm();
+        render(0);
+        g.checkDevice?.();
+      }
+      await paint();
+      save();
+    } catch (e) {
+      console.error(e);
+      settings.map = prior;
+      try {
+        reset();
+        await readyTextures();
+        await g.warm();
+        render(0);
+        g.checkDevice?.();
+      } catch (restoreError) {
+        console.error(restoreError);
+        lost = true;
+        showRetry();
+        return;
+      }
+      ui.panel('mapError', '<p>请调低画质后重试，或继续游玩当前地图。</p>', '场景载入失败');
+    } finally {
+      cover.remove();
+      previous = performance.now();
+      changing = false;
+    }
+  }
+  function takePhoto() {
+    if (
+      !PhotoMode ||
+      view.photo ||
+      game.mode === 'menu' ||
+      game.phase === 'result' ||
+      (ui.modal && ui.modal !== 'pause')
+    )
+      return;
+    controls.clear();
+    game.paused = sound.paused = true;
+    sound.levels();
+    ui.modal = 'photo';
+    ui.root.hidden = true;
+    view.photo = new PhotoMode(
+      view,
+      game,
+      ui.touch,
+      () => {
+        refresh = 1;
+      },
+      () => {
+        view.photo.dispose();
+        view.photo = null;
+        g.previousTime = -1;
+        ui.root.hidden = false;
+        ui.modal = '';
+        if (game.replay) ui.replayTools(true, view.front, view.cinema);
+        else ui.pause(game);
+        refresh = 1;
+        previous = performance.now();
+      }
+    );
+    refresh = 1;
+  }
   function command(cmd) {
+    if (changing || lost || view.photo) return;
     if (cmd !== 'pause' || !document.hidden) sound.unlock();
     if (cmd !== 'volume' && !cmd.startsWith('skin-')) sound.event({ type: 'click' });
     const [key, arg] = cmd.split('-');
+    if (key === 'photo') return takePhoto();
     if (['laps', 'level', 'music', 'sound', 'shake', 'quality', 'tips', 'night'].includes(key)) {
       settings[key] = ['laps', 'level', 'quality'].includes(key) ? Number(arg) : !!Number(arg);
       if ((key === 'sound' || key === 'music') && settings[key]) settings.muted = false;
@@ -140,8 +312,10 @@ function main() {
         endReplay();
         return;
       }
-      if (key === 'angle') {
-        view.front = !view.front;
+      if (key === 'angle' || key === 'film') {
+        view.front = key === 'angle' && !view.front;
+        view.cinema = key === 'film' && !view.cinema;
+        g.previousTime = -1;
         view.snap = true;
         refresh = 1;
       }
@@ -155,10 +329,25 @@ function main() {
         sound.levels();
         previous = performance.now();
       }
-      ui.replayTools(game.paused, view.front);
+      ui.replayTools(game.paused, view.front, view.cinema);
       return;
     }
     switch (key) {
+      case 'renderer': {
+        if (game.mode !== 'menu') break;
+        const url = new URL(location.href);
+        if (view.lite) url.searchParams.delete('lite');
+        else url.searchParams.set('lite', '1');
+        if (__LITE__) url.pathname = url.pathname.replace(/lite\.html$/, 'index.html');
+        if (location.href === url.href) location.reload();
+        else location.replace(url.href);
+        break;
+      }
+      case 'maps':
+        ui.mapsPanel();
+        break;
+      case 'map':
+        return changeMap(Number(arg));
       case 'replay':
         if (lastResult && tape.size) reset('race', true);
         break;
@@ -170,7 +359,7 @@ function main() {
         settings.skin = Number(arg);
         ui.skin(settings.skin);
         save();
-        game.reset('menu', settings.skin);
+        game.reset('menu', settings.skin, settings.laps, settings.level, settings.map);
         view.reset(game);
         view.pounce = 1;
         sound.event({ type: 'select', id: settings.skin });
@@ -223,10 +412,12 @@ function main() {
         break;
     }
   }
+  const rate = () => (view.cinema && game.phase === 'playing' ? view.movie.rate(game.elapsed) : 1);
   function advance(dt, read = controls.read()) {
     acc += dt;
-    while (acc >= step) {
+    while (acc >= step - 1e-10) {
       if (game.phase === 'result') break;
+      if (acc < 2 * step - 1e-10 && game.mode !== 'menu') sample.capture(game);
       if (game.replay) {
         const replayInput = tape.read(game);
         if (!replayInput) {
@@ -235,23 +426,46 @@ function main() {
         }
         game.step(step, replayInput);
       } else {
-        if (game.mode === 'race' && !game.paused) tape.record(game, read);
-        game.step(step, read);
+        const input = typeof read === 'function' ? read(game) : read;
+        if (game.mode === 'race' && !game.paused) tape.record(game, input);
+        game.step(step, input);
       }
       acc -= step;
     }
     time += dt;
   }
   function render(dt) {
-    view.frame(game, time, dt);
+    view.frame(sample.sample(game, acc / step), time, dt);
+    if (view.photo) {
+      view.photo.finish(canvas);
+      return;
+    }
     if (game.replay) ui.replayTime(tape.position, tape.size);
     else ui.update(game, view, dt);
   }
   function loop(now) {
-    requestAnimationFrame(loop);
-    let dt = clamp((now - previous) * 0.001, 0, 0.09);
+    try {
+      frame(now);
+      requestAnimationFrame(loop);
+    } catch (e) {
+      // Do not spin an exception at display frequency if a driver rejects
+      // a new program mid-run. Offer the offline-compatible top view.
+      console.error(e);
+      pauseFocus();
+      showRetry();
+    }
+  }
+  function frame(now) {
+    if (changing || lost) return;
+    if (resizePending) {
+      g.resize();
+      refresh = 2;
+      resizePending = false;
+    }
+    const interval = (now - previous) * 0.001;
+    let dt = clamp(interval, 0, 0.09);
     previous = now;
-    sound.update(game);
+    if (!testClock) sound.update(game);
     if (game.paused || game.phase === 'result' || document.hidden || testClock) {
       if (refresh > 0) {
         render(0);
@@ -259,10 +473,14 @@ function main() {
       }
       return;
     }
-    if (!fixed) advance(dt);
+    if (!fixed) {
+      if (g.budget.sample(interval)) g.resize();
+      dt *= rate();
+      advance(dt);
+    }
     render(dt);
     frames++;
-    real += dt;
+    real += clamp(interval, 0, 0.09);
     if (real >= 0.75) {
       fps = Math.round(frames / real);
       frames = 0;
@@ -271,6 +489,7 @@ function main() {
   }
   function pauseFocus() {
     controls.clear();
+    view.photo?.fingers.clear();
     if (game.mode !== 'menu' && game.phase !== 'result' && !game.paused) command('pause');
     sound.paused = true;
     sound.levels();
@@ -280,20 +499,51 @@ function main() {
     else previous = performance.now();
   });
   window.addEventListener('blur', pauseFocus);
-  window.addEventListener('resize', () => {
-    g.resize();
-    refresh = 2;
+  window.addEventListener('pagehide', pauseFocus);
+  window.addEventListener('pageshow', () => {
+    scheduleResize();
+    previous = performance.now();
   });
+  window.addEventListener('resize', scheduleResize);
+  window.visualViewport?.addEventListener('resize', scheduleResize);
   document.addEventListener('fullscreenchange', () => {
     ui.fullscreen();
     if (ui.modal === 'pause') ui.pause(game);
   });
   canvas.addEventListener('webglcontextlost', (e) => {
+    if (g.lite) return;
     e.preventDefault();
+    view.photo?.exit();
     pauseFocus();
+    lost = true;
+    message('图形设备已断开，正在恢复画面…');
+    if (!loader.isConnected) document.body.append(loader);
+    clearTimeout(recoveryTimer);
+    recoveryTimer = setTimeout(showRetry, 11200);
+    g.loseDevice();
+    releaseTextures();
   });
   canvas.addEventListener('webglcontextrestored', () => {
-    refresh = 3;
+    if (g.lite || !lost) return;
+    clearTimeout(recoveryTimer);
+    try {
+      // Three re-creates GL resources before this listener runs. Restore
+      // the sun depth pass and fill every offscreen target before resuming.
+      g.budget.penalty = Math.max(g.budget.penalty, 1);
+      g.budget.reset(2);
+      g.resize();
+      g.bake(view.home.root, bounds);
+      g.warm();
+      render(0);
+      g.checkDevice();
+      lost = false;
+      previous = performance.now();
+      loader.remove();
+      refresh = 2;
+    } catch (e) {
+      console.error(e);
+      showRetry();
+    }
   });
   apply();
   reset();
@@ -327,6 +577,7 @@ function main() {
       advance,
       sound,
       tape,
+      rate,
       freeze: (v = true) => {
         testClock = v;
       },
@@ -337,15 +588,22 @@ function main() {
       },
     };
   }
-  render(0);
+  if (g.lite) await g.warm();
+  if (!lost) {
+    render(0);
+    loader.remove();
+  }
   previous = performance.now();
-  document.querySelector('#load').remove();
+  window.dispatchEvent(new Event('game-ready'));
   requestAnimationFrame(loop);
 }
 
-try {
-  main();
-} catch (error) {
+main().catch((error) => {
   console.error(error);
-  document.querySelector('#load span').textContent = '3D 画面载入失败。请在启用硬件加速的新版浏览器中重试。';
-}
+  message(
+    /webgl|context/i.test(error.message)
+      ? '这台设备没有提供 WebGL 2。请使用新版浏览器，开启硬件加速后再试。'
+      : '场景载入失败。请检查设备内存，或在新版浏览器中重试。',
+    true
+  );
+});

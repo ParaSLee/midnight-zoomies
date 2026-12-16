@@ -1,68 +1,74 @@
 # 午夜猫车 · Midnight Zoomies
 
-一款在深夜公寓里玩的单机 3D 猫咪竞速游戏。挑一只猫，和三只电脑控制的猫绕着家具比赛。也可以自由探索，打翻罐头、踩键盘，在主人赶来前装睡。
+半夜，四只猫站在餐厅的黄黑格起跑线上。穿过客厅，越过扫地机器人，踩着主人的床抄近路。冲线时听见脚步声了？赶快趴下装睡。
 
-**[在线玩《午夜猫车》](https://paraslee.github.io/midnight-zoomies/)** · 直接把这个链接发给朋友，打开就能玩，无需登录或下载。建议使用支持 WebGL 2 的浏览器，手机横屏体验更好。
+**[开始游戏](https://paraslee.github.io/midnight-zoomies/)**　·　[以流畅画质打开](https://paraslee.github.io/midnight-zoomies/?quality=low)　·　[轻量俯视版](https://paraslee.github.io/midnight-zoomies/lite.html)
 
-**离线游玩**　打开 [index.html](./index.html)，点击文件右上角的下载按钮（Download raw file），再用浏览器打开下载的文件。游戏、模型、材质、界面和声音都在这一个文件里，无需安装依赖。
+[![《午夜猫车》选猫画面](./演示/午夜猫车-封面.jpg)](https://paraslee.github.io/midnight-zoomies/)
 
-![午夜猫车的选猫和模式选择画面](./演示/午夜猫车-封面.jpg)
+[四张地图的电影回放](./演示/午夜猫车-四地图实录.mp4)　·　[看汤圆跑完一圈](./演示/午夜猫车-实机演示.mp4)　·　[看年糕完成捣蛋清单](./演示/午夜猫车-自由探索.mp4)
 
-[看奶牛猫跑一圈](./演示/午夜猫车-实机演示.mp4) · [看橘猫捣蛋和装睡](./演示/午夜猫车-自由探索.mp4)
+这是单机游戏，每局由你操控一只猫，另外三只猫由电脑控制。手机横竖屏都能玩，不用登录。选好猫，点首页的地图缩略图即可换场地。
 
-## 第一次玩
+## 四张地图
 
-在首页下方挑选汤圆、年糕、芝麻或煤球。四只猫的花色和叫声各不相同。右上角的问号可随时查操作，齿轮可调整难度、圈数、音效、音乐、画质、室内灯光、镜头晃动和操作提示。
+| 场地 | 一圈 | 经过的地方 | 找人、踩键盘 |
+| --- | ---: | --- | --- |
+| 上海 · 午夜公寓 | 55 m | 雨夜客厅、长廊，旁边还有琴房和日光房 | 卧室、书房 |
+| 京都 · 日式住宅 | 60 m | 榻榻米和室、缘侧、中庭和玄关 | 寝室、书斋 |
+| 波特兰 · 美式住宅 | 78 m | 开放厨房、家庭厅、游戏室与观景廊 | 主卧、工作间 |
+| 学校 · 放学以后 | 97 m | 放学后的教室、储物柜走廊、体育馆和图书馆 | 医务室、电脑教室 |
 
-### 开始竞速
+![汤圆领跑公寓、年糕跃过和室、芝麻迎着晨光奔跑、煤球在学校追赶同伴](./演示/午夜猫车-四地剪影.jpg)
 
-默认一圈，标准难度。四只猫从餐厅出发，经过客厅、长廊、卧室和书房，最后回到黄黑格起跑线。猫会自动沿路线转弯，你决定走哪一侧、何时起跳和冲刺。
+## 两种玩法
 
-- **第一个纸箱可以从右边绕过去。** 看见金色跳跃提示时按空格，能跳过箱子、书堆和扫地机器人。撞到障碍会失速，稍后猫咪会自己翻过去。
-- **蓝条是体力，橙红条是噪音。** 冲刺消耗体力，小鱼干和打翻物品能补充体力。噪音满时每圈可触发一次短暂加速。靠近其他猫挥爪可以抢位。
-- **终点还有一关。** 看到主人出来检查就按住 C，等进度满、出现「装睡成功」再松开。装睡影响得分和星级，冲线的名次不变。
-- 五星需要拿到第一名、打翻至少 3 件物品并装睡成功。可以在结算页回放本局，切换正面与跟拍视角。
+**竞速**　猫会自动沿路线转弯。你负责闪避、起跳、冲刺和抢位。第一次玩建议选午夜公寓，留意金色起跳提示。遇到快递箱也可以从旁边绕。冲刺消耗蓝色体力条，小鱼干能补体力。橙红色噪音条满时，每圈能触发一次短时加速。
 
-### 自由探索
+冲线后还有一次检查。等装睡提示出现，按住装睡键，看到「装睡成功」再松开。装睡影响分数和星级，冲线名次不变。想拿五星，需要第一名、打翻至少 3 件物品，并成功装睡。首页齿轮里可以选择 1 至 3 圈和三档对手难度。
 
-左下角小地图的白色箭头是你，黄色小点是小鱼干，粉色或红色圆点是主人。右上角「捣蛋清单」可以折叠。四项任务没有固定顺序，做完仍能在屋里玩。
+**自由探索**　可以随意进出房间，捣蛋清单的四个目标没有固定顺序，完成后还能继续玩。
 
-1. 撞翻或挥爪打翻 5 件物品。试着拍客厅单人沙发与茶几之间的罐头，可以引发连环碰撞。
-2. 去卧室，在床边按 F 喵叫，或跳上床。噪音太大也会把主人吵醒。
-3. 主人下床后会绕过家具追过来。趁他靠近，站在地面或家具上按住 C。装睡能骗他回去，被抓到则会扣分并短暂减速。
-4. 面向卧室与书房之间的室内窗台，助跑跳上书桌，踩键盘让显示器变样。
+- 打翻 5 件物品。试试挥爪打罐头，引发连环碰撞。其他猫自行撞倒的物品不会记到你头上。
+- 在床边喵叫，或跳到床上叫醒主人。在学校，要去医务室找老师。
+- 等人走近，按住装睡。主人弯腰伸手时还来得及逃开或喵叫打断。被手掌碰到会减 45 分并短暂减速，稍后能再试。
+- 跳上电脑桌，踩到键盘，留意显示器上的变化。
 
-还有个小彩蛋。跳上客厅茶几，靠近遥控器按 E，看看电视会播什么。
+还有些事情不写在清单上。跳上扫地机器人搭一程，在同伴身边喵叫听它回应，或用爪子拍遥控器打开电视。学校里可以打开投影。
 
 ## 操作
 
-| 动作 | 键盘和鼠标 | 触控 |
+| 动作 | 键鼠 | 触屏 |
 | --- | --- | --- |
-| 竞速闪避 | A / D 或 ← / → | 左摇杆左右推 |
-| 竞速冲刺 / 减速 | 按住 Shift、W 或 ↑ 冲刺，S 或 ↓ 减速 | 按住冲刺，或用摇杆上推加速、下推减速 |
-| 自由移动 | WASD 或方向键，按住 Shift 冲刺 | 左摇杆移动，同时可按冲刺 |
-| 自由视角 | 鼠标按住拖动，Q 回到猫咪身后 | 在空白处滑动 |
-| 跳跃 / 挥爪 / 喵叫 | 空格 / E / F | 右侧同名按钮 |
+| 竞速闪避 | A / D 或左右方向键 | 左下方按住并左右推 |
+| 竞速冲刺、减速 | 按住 Shift、W 或 ↑ 冲刺，S 或 ↓ 减速 | 按冲刺，或把摇杆向上、向下推 |
+| 自由移动 | WASD 或方向键，Shift 冲刺 | 拇指移动，推过摇杆外圈或按冲刺加速 |
+| 自由视角 | 按住鼠标拖动，Q 回正 | 右手滑动，双击空白处回正 |
+| 跳跃、挥爪、喵叫 | 空格、E、F | 右侧对应按钮 |
 | 装睡 | 按住 C | 按住「装睡」 |
 | 暂停和继续 | Esc 或 P | 右上角暂停按钮 |
-| 本局回放 | 空格暂停，V 换机位，H 净屏，Esc 回到结算 | 使用回放工具条，点画面隐藏或恢复工具条 |
+| 3D 拍照 | G 打开，拖动旋转，滚轮变焦 | 暂停后选「拍照模式」，拖动旋转，双指缩放 |
+| 本局回放 | 空格暂停，B 切换电影镜头，V 切换正面，H 净屏，Esc 退出 | 点回放工具条，点空白处隐藏或恢复工具条 |
 
-## 运行和保存
+**电影回放与拍照**　结算后可回放刚才的比赛，跳跃时会切入慢镜头。比赛、探索或回放期间都可以进入拍照模式，切换全身、特写、合影，调整焦距和背景虚化。按快门后可保存没有界面的 JPEG。拍照期间比赛计时停止，退出后仍处于暂停状态。回放记录只在这次结算期间保留，刷新或开始新局会清空。
 
-- 建议用电脑横屏游玩。手机和平板有触控布局，可横竖屏切换。浏览器需要支持 WebGL 2 并启用图形加速。画面卡顿可切换「流畅」，看不清房间可把灯光切到「明亮」。
-- 声音在第一次点击或按键后启用。切走窗口会暂停游戏。选项和不同难度、圈数的最佳时间保存在当前浏览器的本地存储中。浏览器限制存储或清理数据时，记录可能不会保留。
-- 回放仅在本局结算期间可用。回到主页、重新开始或刷新都会清除本局回放。游戏无需登录，没有联网对战或云端存档。
+## 流畅度和离线游玩
 
-## 继续开发
+- 完整版用 WebGL 2。手机默认以均衡画质启动，运行中按设备负载自动调整分辨率和特效。手机发热或画面卡顿时，在齿轮里选择「流畅」。镜头晃动可关闭，房间灯光可切到「明亮」。
+- 如果无法创建 WebGL 2，或显卡在首帧无法完成着色和绘制，完整版会尝试进入 Canvas 2D 俯视模式。也可以直接打开[独立轻量版](https://paraslee.github.io/midnight-zoomies/lite.html)，省去完整 3D 素材的下载。轻量版保留四张地图、竞速、探索、碰撞、计分和回放。金色脚圈标记你的猫。回放中 B 切换慢镜，V 切换远近。拍照模式仅在 3D 版提供。
+- 声音在首次点击或按键后启用。切到后台时暂停。浏览器允许本地存储时，地图、偏好和按地图、难度、圈数区分的最佳时间保存在本机。清理浏览器数据可能清除记录。
+- 离线时，将 [index.html](./index.html) 或 [lite.html](./lite.html) 下载到本地并用浏览器打开。GitHub 文件页右上角可下载原始文件。每个文件都能独立运行，游戏中无需请求远程素材。
 
-本项目使用 Three.js、原生 JavaScript 和 Web Audio。源码目录使用 Node.js 22 验证过。只想玩时，可以跳过以下步骤。
+## 构建和验证
+
+使用 Node.js 22 验证。主要依赖包括 Three.js、cannon-es 和 Web Audio。压缩后的模型、贴图和音频已包含在仓库中。素材来源、许可与处理方式见 [CREDITS.md](./CREDITS.md) 和 [素材处理说明](./tools/assets/README.md)。
 
 ```sh
 npm ci
 npm start
 ```
 
-开发服务器仅监听本机的 [127.0.0.1:4173](http://127.0.0.1:4173/)。改完源码后刷新即可。发布前运行以下命令。
+打开 [本机开发版](http://127.0.0.1:4173/) 或 [本机轻量版](http://127.0.0.1:4173/lite.html)。开发服务器仅监听本机，改完源码后刷新即可。修改应写在 `src/` 中，根目录下的两个 HTML 由构建生成。
 
 ```sh
 npm test
@@ -70,20 +76,42 @@ npm run build
 npm run test:browser
 ```
 
-- `npm test` 检查赛道、物理、AI、主人追逐、计分、任务和回放一致性。
-- `npm run build` 从源码重新生成根目录下的单文件游戏，修改请写在 `src/` 中。
-- GitHub Pages 从 `gh-pages` 分支的根目录发布。更新线上游戏时，将测试过的 `index.html` 同步到该分支并保留 `.nojekyll`。只推送到 `main` 不会更新网站。
-- `npm run test:browser` 会先打包，再用本机 Chrome 对离线文件做键鼠和模拟触控测试。要测试 Playwright WebKit，可先运行 `npx playwright-core install webkit`，再运行 `BROWSER_ENGINE=webkit npm run test:browser`。浏览器截图保存在 `.shots/` 中。
-- 演示使用脚本输入方向和按键，按实际游戏规则逐帧渲染，声音来自同一套游戏音频。要重新录制，保持 `npm start` 运行，准备好 Chrome 和支持 H.264、AAC 的 FFmpeg。另开终端，分别运行 `npm run record` 和 `MODE=free npm run record`。可用 `FFMPEG` 指定可执行文件路径。
+- `npm test` 检查赛道、探索任务、人物寻路、落脚、猫与物体接触、镜头遮挡、性能调节和回放一致性。
+- `npm run test:browser` 重新构建，用本机 Chrome 打开断网的发行文件，检查整局竞速、触控、画质切换、图形设备恢复、照片导出和轻量版。截图保存在 `.shots/`。
+- 还可安装 Playwright 的 WebKit 和 Firefox 运行同一套测试。触控由浏览器模拟，真机的散热和内存上限需要另行实测。
 
-| 想修改的内容 | 文件 |
+```sh
+npx playwright-core install webkit firefox
+BROWSER_ENGINE=webkit npm run test:browser
+BROWSER_ENGINE=firefox npm run test:browser
+```
+
+开发服务器运行时，可在另一个终端运行性能测试。默认在每张地图开始竞速后采样 10 秒，输出帧率、第 95 百分位帧耗时、超过 100 毫秒的帧数、画质档位以及 GPU 资源计数。档位从 0 到 2 依次为流畅、均衡、精细。`MAPS` 的编号从 0 开始，按上表排列。`CPU` 用 Chrome 的调试协议限制 CPU 速度，无法模拟手机的显卡、内存、散热或弱网。
+
+```sh
+npm run benchmark
+TOUCH=1 CPU=4 MAPS=0,3 npm run benchmark
+TOUCH=1 CYCLES=3 DURATION=6 BROWSER_ENGINE=webkit npm run benchmark
+LITE=1 TOUCH=1 npm run benchmark
+```
+
+演示通过游戏正常输入和游戏内回放逐帧录制，声音来自同一套 Web Audio 混音。视频的 60 fps 是导出帧率。重新录制时保持开发服务器运行，准备好 Chrome 和支持 H.264、AAC 的 FFmpeg，在另一终端依次执行。可用环境变量 `FFMPEG` 指定可执行文件路径。
+
+```sh
+npm run record -- "演示/午夜猫车-实机演示.mp4"
+MODE=free npm run record -- "演示/午夜猫车-自由探索.mp4"
+MODE=film WIDTH=1600 npm run record -- "演示/午夜猫车-四地图实录.mp4"
+```
+
+## 源码入口
+
+| 内容 | 文件 |
 | --- | --- |
-| 房间边界、赛道曲线、障碍物、可打翻物品 | [src/level.js](./src/level.js) |
-| 速度、跳跃、AI 难度、计分、任务与主人状态 | [src/game.js](./src/game.js) |
-| 碰撞和主人绕路 | [src/navigation.js](./src/navigation.js) |
-| 家具、室内陈设和纹理 | [src/apartment.js](./src/apartment.js)、[src/decor.js](./src/decor.js)、[src/textures.js](./src/textures.js) |
-| 猫咪骨骼动作、毛色、表情和主人 | [src/cat.js](./src/cat.js)、[src/fur.js](./src/fur.js)、[src/face.js](./src/face.js)、[src/owner.js](./src/owner.js) |
-| 相机、灯光、阴影、物品和特效 | [src/director.js](./src/director.js)、[src/graphics.js](./src/graphics.js)、[src/things.js](./src/things.js)、[src/flair.js](./src/flair.js) |
-| 按键、界面、声音和回放 | [src/input.js](./src/input.js)、[src/ui.js](./src/ui.js)、[src/style.css](./src/style.css)、[src/sound.js](./src/sound.js)、[src/replay.js](./src/replay.js) |
+| 平面布局和路线 | [maps](./src/maps/)、[level.js](./src/level.js) |
+| 比赛、探索、追逐和碰撞 | [game.js](./src/game.js)、[contacts.js](./src/contacts.js)、[rigid.js](./src/rigid.js)、[curiosity.js](./src/curiosity.js)、[navigation.js](./src/navigation.js) |
+| 动作、接触与表情 | [cat.js](./src/cat.js)、[gait.js](./src/gait.js)、[contactShadows.js](./src/contactShadows.js)、[stance.js](./src/stance.js)、[human.js](./src/human.js)、[expression.js](./src/expression.js) |
+| 毛发、光影与场景 | [fur.js](./src/fur.js)、[graphics.js](./src/graphics.js)、[apartment.js](./src/apartment.js)、[interiors.js](./src/interiors.js)、[school.js](./src/school.js) |
+| 帧率、视角、回放与照片 | [performance.js](./src/performance.js)、[director.js](./src/director.js)、[film.js](./src/film.js)、[photo.js](./src/photo.js)、[overhead.js](./src/overhead.js) |
+| 主循环、操作、声音与界面 | [main.js](./src/main.js)、[input.js](./src/input.js)、[sound.js](./src/sound.js)、[ui.js](./src/ui.js)、[style.css](./src/style.css) |
 
-场景、猫咪、人物、音效与界面由项目代码生成。参考视频只用于观察镜头、场景和动作，没有嵌入游戏。Three.js 的 MIT 许可已保留在生成的 HTML 内。
+GitHub Pages 从 `gh-pages` 分支根目录发布。将已验证的代码和资源提交到 `main` 后，把同一次构建的 `index.html`、`lite.html` 同步到 `gh-pages`，保留 `.nojekyll`。

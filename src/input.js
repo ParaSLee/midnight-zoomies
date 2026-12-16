@@ -16,6 +16,8 @@ const specials = new Set([
   'Escape',
   'KeyP',
   'KeyV',
+  'KeyB',
+  'KeyG',
   'KeyH',
   ...Object.keys(actions),
 ]);
@@ -29,6 +31,7 @@ export class Input {
     this.pointers = new Map();
     this.pad = { x: 0, z: 0 };
     const down = (e) => {
+      if (ui.modal === 'photo') return;
       if (e.ctrlKey || e.altKey || e.metaKey || !specials.has(e.code)) return;
       if (
         (e.code === 'Enter' || e.code === 'Space') &&
@@ -39,13 +42,25 @@ export class Input {
       e.preventDefault();
       if (e.repeat) return;
       this.sound.unlock();
+      if (e.code === 'KeyG' && !view.lite) {
+        command('photo');
+        return;
+      }
       if (game.replay) {
-        const op = { Escape: 'back', Space: 'toggle', KeyP: 'toggle', KeyV: 'angle', KeyH: 'hide' }[e.code];
+        const op = {
+          Escape: 'back',
+          Space: 'toggle',
+          KeyP: 'toggle',
+          KeyV: 'angle',
+          KeyB: 'film',
+          KeyH: 'hide',
+        }[e.code];
         if (op) command(op);
         return;
       }
       if (e.code === 'Escape' || e.code === 'KeyP') {
-        if (['help', 'settings'].includes(ui.modal)) command(game.mode === 'menu' ? 'close' : 'pause');
+        if (['help', 'settings', 'maps', 'mapError'].includes(ui.modal))
+          command(game.mode === 'menu' ? 'close' : 'pause');
         else if (ui.modal === 'pause') command('resume');
         else if (ui.modal === 'result') command('home');
         else if (game.mode !== 'menu') command('pause');
@@ -68,32 +83,94 @@ export class Input {
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', (e) => this.key.delete(e.code));
     window.addEventListener('blur', () => this.clear());
-    window.addEventListener('contextmenu', (e) => e.preventDefault());
+    window.addEventListener('contextmenu', (e) => {
+      if (ui.modal !== 'photo') e.preventDefault();
+    });
+    this.lastTap = null;
     window.addEventListener('pointerdown', (e) => {
+      if (ui.modal === 'photo' || e.button !== 0 || this.pointers.has(e.pointerId)) return;
+      const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
       if (game.replay) {
         if (!e.target.closest('button[data-cmd]')) command('hide');
         return;
       }
-      if (e.pointerType === 'touch' && !ui.touch) {
+      if (touch && !ui.touch) {
         ui.touch = true;
-        if (game.mode !== 'menu' && ui.cache && !ui.modal) {
+        if (game.mode !== 'menu' && ui.cache && !ui.modal && game.phase !== 'inspect') {
           ui.cache.controls.innerHTML = ui.controls(game.mode === 'race');
+          ui.cache.controls.hidden = false;
           ui.root.classList.add('touch');
         }
       }
-      if (game.mode === 'menu' || ui.modal || game.paused || e.target.closest('button[data-cmd]')) return;
+      if (ui.modal || game.paused || e.target.closest('button[data-cmd]')) return;
+      const x = e.clientX,
+        y = e.clientY;
+      if (game.mode === 'menu') {
+        const portrait = innerWidth / innerHeight < 1.03;
+        if (
+          Math.abs(x / innerWidth - (portrait ? 0.505 : 0.7)) < (portrait ? 0.39 : 0.218) &&
+          Math.abs(y / innerHeight - (portrait ? 0.398 : 0.452)) < (portrait ? 0.172 : 0.326) &&
+          view.pounce < 0.15
+        ) {
+          sound.unlock();
+          view.pounce = 1;
+          sound.event({ type: 'meow', skin: game.skin });
+        }
+        return;
+      }
       this.sound.unlock();
-      const target = e.target.closest('[data-press]');
+      let target = e.target.closest('[data-press]');
+      const floating =
+        !target &&
+        touch &&
+        x < innerWidth * 0.472 &&
+        y > innerHeight * 0.286 &&
+        !ui.cache.controls.hidden &&
+        !this.hold('stick');
+      if (floating) target = document.getElementById('stick');
       if (target) {
-        e.preventDefault();
         const name = target.dataset.press;
-        this.pointers.set(e.pointerId, { name, target });
+        if (this.hold(name)) return;
+        e.preventDefault();
+        const state = { name, target };
+        this.pointers.set(e.pointerId, state);
         target.classList.add('active');
-        if (name === 'stick') this.stick(e, target);
-        else if (name === 'jump' || name === 'meow' || name === 'paw') game.tap(name);
-        if (target.setPointerCapture) target.setPointerCapture(e.pointerId);
-      } else if (game.mode === 'free' && game.phase === 'playing') {
-        this.pointers.set(e.pointerId, { name: 'cam', x: e.clientX, y: e.clientY });
+        if (name === 'stick') {
+          // Keep a fixed origin for this finger. Never read layout on a drag.
+          const r = target.getBoundingClientRect();
+          const centerX = r.left + r.width * 0.5,
+            centerY = r.top + r.height * 0.5;
+          state.cx = floating ? x : centerX;
+          state.cy = floating ? y : centerY;
+          state.radius = Math.max(25, r.width * 0.39);
+          if (floating) {
+            const visibleX = clamp(x, r.width * 0.4, innerWidth * 0.477);
+            const visibleY = clamp(y, r.height * 0.4, innerHeight - r.height * 0.416);
+            target.style.transform =
+              'translate3d(' + (visibleX - centerX) + 'px,' + (visibleY - centerY) + 'px,0)';
+            ui.root.classList.add('steering');
+          }
+          this.stick(e, state);
+        } else if (name === 'jump' || name === 'meow' || name === 'paw') game.tap(name);
+      } else if (game.mode === 'free' && game.phase === 'playing' && !this.hold('cam')) {
+        target = e.target;
+        this.pointers.set(e.pointerId, {
+          name: 'cam',
+          target,
+          x,
+          y,
+          originX: x,
+          originY: y,
+          start: e.timeStamp,
+          touch,
+        });
+      }
+      if (target) {
+        // Safari may have implicitly cancelled a finger during an orientation
+        // change. In that case the window listeners still handle release.
+        try {
+          target.setPointerCapture?.(e.pointerId);
+        } catch {}
       }
     });
     window.addEventListener('pointermove', (e) => {
@@ -101,42 +178,72 @@ export class Input {
         view.pointer.x = clamp((e.clientX / innerWidth) * 2 - 1, -1, 1);
         view.pointer.y = clamp((e.clientY / innerHeight) * 2 - 1, -1, 1);
       }
-      let p = this.pointers.get(e.pointerId);
+      const p = this.pointers.get(e.pointerId);
       if (!p || game.paused) return;
-      if (p.name === 'stick') this.stick(e, p.target);
+      if (p.name === 'stick') this.stick(e, p);
       if (p.name === 'cam') {
-        const k = e.pointerType === 'mouse' ? 0.0052 : 0.008;
+        const k = p.touch ? clamp(3.4 / Math.min(innerWidth, innerHeight), 0.0056, 0.01) : 0.0052;
+        if (p.touch && !p.dragging) {
+          if (Math.hypot(p.originX - e.clientX, p.originY - e.clientY) < 4) return;
+          p.dragging = true;
+          this.lastTap = null;
+        }
         game.orbit((e.clientX - p.x) * k, (e.clientY - p.y) * k * 0.64);
         p.x = e.clientX;
         p.y = e.clientY;
       }
     });
-    const up = (e) => this.release(e.pointerId);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
+    window.addEventListener('pointerup', (e) => {
+      const p = this.pointers.get(e.pointerId);
+      if (p?.name === 'cam' && p.touch && !p.dragging && e.timeStamp - p.start < 257) {
+        const tap = this.lastTap;
+        if (tap && e.timeStamp - tap.t < 314 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 39) {
+          game.tap('center');
+          this.lastTap = null;
+        } else this.lastTap = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+      }
+      this.release(e.pointerId);
+    });
+    window.addEventListener('pointercancel', (e) => this.release(e.pointerId));
+    window.addEventListener('lostpointercapture', (e) => {
+      if (this.pointers.get(e.pointerId)?.target === e.target) this.release(e.pointerId);
+    });
+    window.addEventListener('orientationchange', () => this.clear());
   }
-  stick(e, target) {
-    const b = target.getBoundingClientRect(),
-      x = (e.clientX - b.left - b.width / 2) / (b.width * 0.39),
-      z = (b.top + b.height / 2 - e.clientY) / (b.height * 0.39);
-    const l = Math.hypot(x, z),
-      s = Math.max(1, l);
-    this.pad = { x: l < 0.09 ? 0 : x / s, z: l < 0.09 ? 0 : z / s };
-    target.querySelector('span').style.transform =
-      'translate(' + this.pad.x * 75 + '%,' + -this.pad.z * 75 + '%)';
+  hold(name) {
+    for (const p of this.pointers.values()) if (p.name === name) return true;
+    return false;
+  }
+  stick(e, state) {
+    const x = (e.clientX - state.cx) / state.radius,
+      z = (state.cy - e.clientY) / state.radius;
+    const length = Math.hypot(x, z);
+    const power = clamp((length - 0.102) / 0.898);
+    const scale = power / Math.max(length, 0.001);
+    this.pad.x = x * scale;
+    this.pad.z = z * scale;
+    this.pad.extend = length > 1.437;
+    state.target.querySelector('span').style.transform =
+      'translate3d(' + this.pad.x * 75 + '%,' + -this.pad.z * 75 + '%,0)';
   }
   release(id) {
     const p = this.pointers.get(id);
     if (!p) return;
+    this.pointers.delete(id);
     if (p.name === 'stick') {
       this.pad = { x: 0, z: 0 };
+      this.ui.root.classList.remove('steering');
+      p.target.style.transform = '';
       p.target.querySelector('span').style.transform = '';
     }
-    p.target?.classList.remove('active');
-    this.pointers.delete(id);
+    if (p.name !== 'cam') p.target.classList.remove('active');
+    try {
+      if (p.target.hasPointerCapture?.(id)) p.target.releasePointerCapture(id);
+    } catch {}
   }
   clear() {
     this.key.clear();
+    this.lastTap = null;
     this.pointers.forEach((_, id) => this.release(id));
     if (!this.game.replay) {
       this.game.pressed = {};
@@ -145,15 +252,21 @@ export class Input {
   }
   read() {
     const keys = (...codes) => codes.some((code) => this.key.has(code));
-    const hold = (name) => [...this.pointers.values()].some((p) => p.name === name);
-    const x = clamp(Number(keys('KeyD', 'ArrowRight')) - Number(keys('KeyA', 'ArrowLeft')) + this.pad.x, -1, 1);
+    const x = clamp(
+      Number(keys('KeyD', 'ArrowRight')) - Number(keys('KeyA', 'ArrowLeft')) + this.pad.x,
+      -1,
+      1
+    );
     const z = clamp(Number(keys('KeyW', 'ArrowUp')) - Number(keys('KeyS', 'ArrowDown')) + this.pad.z, -1, 1);
     return {
       x,
       z,
       brake: z < -0.57,
-      boost: keys('ShiftLeft', 'ShiftRight') || hold('boost') || (this.game.mode === 'race' && z > 0.57),
-      nap: keys('KeyC') || hold('nap'),
+      boost:
+        keys('ShiftLeft', 'ShiftRight') ||
+        this.hold('boost') ||
+        (this.game.mode === 'race' ? z > 0.57 : !!this.pad.extend),
+      nap: keys('KeyC') || this.hold('nap'),
     };
   }
 }

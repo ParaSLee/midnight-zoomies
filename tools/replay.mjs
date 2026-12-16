@@ -33,7 +33,8 @@ export function createReplay() {
       if (game.hint && game.hint.near < 0.399 && !game.hint.ob.robot) game.tap('jump');
       if (((s > 20.82 && s < 22.49) || (s > 47.55 && s < 49.27)) && once(s > 40 ? 'robot2' : 'robot1'))
         game.tap('jump');
-      for (const k of [3.15, 7.03, 11.51, 37.37, 43.78, 50.85]) if (s >= k && once('paw' + k)) game.tap('paw');
+      for (const k of [3.15, 7.03, 11.51, 36.735, 43.78, 50.85])
+        if (s >= k && once('paw' + k)) game.tap('paw');
       if (s >= 33.31 && once('meow')) game.tap('meow');
     }
     return { x: s < 0.13 ? 0 : x, boost, nap: game.inspectTime >= 0.93 };

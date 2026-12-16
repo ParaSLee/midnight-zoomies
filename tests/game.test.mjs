@@ -195,6 +195,9 @@ test('The owner can walk from the bedroom to each room without crossing a wall',
     [13.4, 4.61],
     [4, 8],
     [13.9, 3],
+    [-7.32, -6.59],
+    [-7.42, 0.72],
+    [-7.31, 4.13],
   ];
   assert.ok(destinations.length >= rooms.length);
   for (const [x, z] of destinations) {

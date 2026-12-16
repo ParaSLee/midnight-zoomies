@@ -1,132 +1,115 @@
 import * as T from 'three';
+import { Body } from 'cannon-es';
+import { propModel, pencil, stationery } from './props.js';
 import { group, batch, mesh, plane } from './mesh.js';
+import { resolve } from './navigation.js';
+import { solids, trackMarkers, bounds } from './level.js';
 import { canvasTex, V } from './graphics.js';
 import { clamp, PI, TAU, sin, cos, rng, pick } from './math.js';
 import { track, trackLength, breakables, floorAt } from './level.js';
 
-function propModel(d, kind) {
+const aimRotation = new T.Quaternion();
+
+// A curved chip with an irregular rim, an inside glaze and exposed edges.
+// All chips and droplets are allocated up front and recycled.
+function chip(random) {
+  const radius = random(0.029, 0.078);
+  const count = Math.floor(random(4, 7));
+  const pos = [],
+    index = [];
+  for (let i = 0; i < count; i++) {
+    const a = (TAU * (i + random(-0.28, 0.28))) / count;
+    const x = cos(a) * radius * random(0.71, 1.14);
+    const z = sin(a) * radius * random(0.45, 0.88);
+    const y = x * x * 3;
+    pos.push(x, y, z, x, y + 0.008, z);
+    const j = i * 2,
+      k = (j + 2) % (count * 2);
+    index.push(j, j + 1, k, k, j + 1, k + 1);
+    if (i > 0 && i < count - 1) index.push(0, j, k, 1, k + 1, j + 1);
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  geo.setIndex(index);
+  const broken = geo.toNonIndexed();
+  broken.computeVertexNormals();
+  broken.setAttribute(
+    'uv',
+    new T.Float32BufferAttribute(new Float32Array(broken.attributes.position.count * 2), 2)
+  );
+  geo.dispose();
+  return broken;
+}
+function fishModel(d) {
+  // A small stamped brass tag with a rolled rim, a forked tail and engraved gills.
   const a = group();
-  if (kind === 'tissue') {
-    d.b(a, 0xdb642c, 0, 0.088, 0, 0.381, 0.178, 0.222, 0.014);
-    d.b(a, 0xe9a341, 0, 0.031, 0, 0.384, 0.045, 0.225, 0.007);
-    d.b(a, 0xfde9c7, 0, 0.117, 0.112, 0.167, 0.055, 0.008, 0.004);
-    d.o(a, 0x663c2c, 0, 0.179, 0, 0.129, 0.006, 0.046);
-    const tissue = d.b(a, 0xfff4e8, 0, 0.224, 0.008, 0.154, 0.105, 0.011, 0.004);
-    tissue.rotation.set(0.11, -0.22, 0.09);
-    d.b(a, 0xfff1d7, -0.046, 0.265, -0.015, 0.117, 0.066, 0.01, 0.004).rotation.set(-0.53, 0, 0.34);
-  } else if (kind === 'vase') {
-    d.lathe(
-      a,
-      0x80c0b6,
-      0,
-      0,
-      0,
-      [
-        [0.081, 0.002],
-        [0.097, 0.017],
-        [0.145, 0.113],
-        [0.148, 0.204],
-        [0.131, 0.269],
-        [0.068, 0.351],
-        [0.066, 0.438],
-        [0.079, 0.456],
-        [0.063, 0.459],
-        [0.052, 0.418],
-      ],
-      'tile'
-    );
-    d.c(a, 0x23504f, 0, 0.417, 0, 0.057, 0.057, 0.005);
-    d.c(a, 0xe9b963, 0, 0.441, 0, 0.072, 0.068, 0.024, 'metal');
-    for (let i of [0, 1]) d.c(a, 0xf2e4b7, 0, 0.167 + 0.039 * i, 0, 0.15, 0.15, 0.021);
-    for (let i = 0; i < 5; i++) {
-      const x = 0.131 * cos(i * 4.784),
-        z = 0.113 * sin(i * 4.784),
-        y = 0.57 + 0.086 * sin(i * 2.21);
-      d.rod(a, 0x619450, [0, 0.425, 0], [x, y, z], 0.006);
-      for (let k = 0; k < 5; k++)
-        d.o(
-          a,
-          i % 2 ? 0xff9a62 : 0xffefc1,
-          x + 0.031 * cos((k * TAU) / 5),
-          y + 0.021 * sin((k * TAU) / 5),
-          z + 0.023 * sin((k * TAU) / 5),
-          0.025,
-          0.023,
-          0.026,
-          'plain',
-          8
-        );
-      d.o(a, 0xe88f30, x, y, z, 0.025, 0.028, 0.024, 'plain', 8);
-    }
-  } else if (kind === 'mug') {
-    d.lathe(
-      a,
-      0xf1cc86,
-      0,
-      0,
-      0,
-      [
-        [0.058, 0],
-        [0.086, 0.023],
-        [0.099, 0.199],
-        [0.087, 0.202],
-        [0.08, 0.065],
-      ],
-      'tile'
-    );
-    d.c(a, 0x694231, 0, 0.153, 0, 0.086, 0.082, 0.015);
+  const shape = new T.Shape();
+  shape.moveTo(0.115, 0.002);
+  shape.bezierCurveTo(0.082, 0.055, 0.01, 0.078, -0.084, 0.014);
+  shape.lineTo(-0.146, 0.054);
+  shape.quadraticCurveTo(-0.12, 0, -0.146, -0.054);
+  shape.lineTo(-0.084, -0.014);
+  shape.bezierCurveTo(0.003, -0.069, 0.079, -0.059, 0.115, 0.002);
+  const stamp = new T.ExtrudeGeometry(shape, {
+    depth: 0.019,
+    curveSegments: 7,
+    bevelThickness: 0.009,
+    bevelSize: 0.007,
+    bevelSegments: 2,
+    steps: 1,
+  });
+  stamp.translate(0, 0, -0.0095);
+  d.obj(mesh(a, stamp, d.vmat.metal), 0xf7b344);
+  for (const side of [-1, 1]) {
+    const z = 0.0188 * side;
+    d.o(a, 0x75451d, 0.064, 0.013, z, 0.009, 0.009, 0.002, 'metal', 6);
     d.tube(
       a,
-      0xf8d99f,
+      0xac6a23,
       [
-        [0.087, 0.168, 0],
-        [0.142, 0.17, 0],
-        [0.15, 0.094, 0],
-        [0.074, 0.047, 0],
+        [0.046, 0.042, z],
+        [0.025, 0.008, z],
+        [0.044, -0.037, z],
       ],
-      0.015
+      0.0027,
+      'metal',
+      4,
+      6
     );
-    d.c(a, 0xeb7646, 0, 0.1, 0, 0.096, 0.094, 0.037);
-  } else if (kind === 'tin') {
-    d.c(a, 0xc34932, 0, 0.084, 0, 0.109, 0.105, 0.157, 'tile');
-    for (let y of [0.012, 0.161]) d.c(a, 0xedc895, 0, y, 0, 0.113, 0.113, 0.017, 'metal');
-    d.o(a, 0xfdf1c6, 0, 0.09, 0.094, 0.073, 0.052, 0.024);
-    d.o(a, 0x9e6142, 0, 0.09, 0.117, 0.029, 0.023, 0.005);
-    d.o(a, 0x8b7660, 0.017, 0.176, 0, 0.041, 0.012, 0.024, 'metal');
-  } else {
-    for (let j = 0; j < 4; j++) {
-      d.lathe(
+    d.tube(
+      a,
+      0xffe7a5,
+      [
+        [-0.055, 0.024, z],
+        [-0.005, 0.043, z],
+        [0.036, 0.043, z],
+      ],
+      0.0021,
+      'metal',
+      4,
+      6
+    );
+    for (let j = 0; j < 2; j++) {
+      const x = j * -0.026;
+      d.tube(
         a,
-        j % 2 === 0 ? 0xd8e2df : 0xf0deba,
-        0.018 * sin(j * 2.9),
-        0.03 * j,
-        0.018 * cos(j * 2.91),
+        0xd38926,
         [
-          [0.096, 0],
-          [0.147, 0.02],
-          [0.2, 0.057],
-          [0.19, 0.064],
-          [0.121, 0.032],
-          [0.002, 0.022],
+          [x, 0.021, z],
+          [x - 0.014, 0, z],
+          [x, -0.021, z],
         ],
-        'tile'
+        0.002,
+        'metal',
+        3,
+        5
       );
-      d.c(a, 0xbe684a, 0, 0.064 + 0.03 * j, 0, 0.207, 0.204, 0.008);
     }
   }
   return batch(a);
 }
-function fishModel(d) {
-  const a = group();
-  d.o(a, 0xffb71a, 0, 0, 0, 0.116, 0.061, 0.036, 'metal', 14);
-  d.c(a, 0xffbd25, -0.117, 0, 0, 0.066, 0.017, 0.087, 'metal', 3).rotation.z = PI * 0.5;
-  for (let s of [-1, 1]) d.o(a, 0x6f341a, 0.054, 0.015, s * 0.032, 0.009, 0.009, 0.006, 'plain', 8);
-  d.o(a, 0xffed94, 0, 0.026, 0.026, 0.034, 0.009, 0.009, 'glow', 8);
-  d.o(a, 0xffdf6c, -0.02, -0.044, 0.01, 0.023, 0.024, 0.008, 'plain', 8);
-  return batch(a);
-}
-function marks(d) {
-  return canvasTex(256, 256, (c, w, h) => {
+function marks() {
+  return canvasTex(256, 256, (c) => {
     c.strokeStyle = '#ffe09a';
     c.lineWidth = 19;
     c.lineCap = 'round';
@@ -152,13 +135,16 @@ export class Things {
     this.treatGroup = group(this.root);
     this.r = rng(7022);
     this.samples = {};
+    this.contactShadows = [];
     this.props = breakables.map((p, i) => {
-      if (!this.samples[p.kind]) this.samples[p.kind] = propModel(d, p.kind);
+      const variant = ['tin', 'mug', 'vase', 'tissue'].includes(p.kind) ? (i + Math.floor(i / 7)) % 3 : 0;
+      const source = (this.samples[p.kind + variant] ??= propModel(d, p.kind, variant));
       const q = group();
-      q.add(this.samples[p.kind].clone());
+      q.add(source.clone());
+      if (p.kind === 'pencils') stationery(d, q);
       q.position.set(p.x, p.y + 0.013, p.z);
       q.rotation.y = this.r(-0.64, 0.68);
-      d.g.shadow(q, 0, 0, 0.601, 0.521, 0.005, 0.64);
+      this.contactShadows.push(d.g.shadow(this.propsGroup, p.x, p.z, 0.586, 0.49, p.y + 0.012, 0.64));
       this.propsGroup.add(q);
       return q;
     });
@@ -166,20 +152,20 @@ export class Things {
     this.fishes = [];
     this.marks = group(this.root);
     const decalMat = d.g.material({
-      tex: marks(d),
-      opacity: 0.79,
+      tex: marks(),
+      opacity: 0.57,
       type: 'FLAT',
-      emission: 1.48,
+      emission: 1.13,
       transparent: true,
       depthWrite: false,
     });
-    for (let s of [11.45, 14.18, 23.13, 25.81, 39.17, 43.57, 51.58]) {
+    for (let s of trackMarkers()) {
       const q = track(s, 0);
-      plane(this.marks, decalMat, q.x, 0.024, q.z, 0.736, 0.842, -PI * 0.5, q.yaw);
+      plane(this.marks, decalMat, q.x, 0.024, q.z, 0.547, 0.62, -PI * 0.5, q.yaw);
     }
     this.shards = [];
     // Fragments are pooled so a long free-roam session stays bounded.
-    for (let i = 0; i < 145; i++) {
+    for (let i = 0; i < 165; i++) {
       let q = group(this.root);
       if (i < 40) {
         const paper = new T.PlaneGeometry(0.098, 0.142, 4, 5);
@@ -206,24 +192,15 @@ export class Things {
             );
         } else d.o(q, i % 2 ? 0xff9453 : 0xffdf6c, 0, 0, 0, 0.034, 0.01, 0.024, 'plain', 7);
       } else if (i < 132) {
-        d.c(
-          q,
-          pick(this.r, [0xffe1ab, 0xf3f1dc, 0x80bcbc, 0xe1bd92]),
-          0,
-          0,
-          0,
-          this.r(0.033, 0.099),
-          0.028,
-          0.019,
-          'tile',
-          3
-        );
-      } else d.o(q, 0x6b3820, 0, 0, 0, 0.022, 0.038, 0.02, 'tile', 8);
+        const shard = mesh(q, chip(this.r), d.vmat.tile);
+        d.obj(shard, pick(this.r, [0xffe1ab, 0xf3f1dc, 0x80bcbc, 0xe1bd92]));
+      } else if (i >= 145) pencil(d, q, i);
+      else d.o(q, 0x6b3820, 0, 0, 0, 0.022, 0.038, 0.02, 'tile', 8);
       batch(q);
       q.visible = false;
       this.shards.push({ q, active: false });
     }
-    const spill = canvasTex(256, 256, (c, w, h) => {
+    const spill = canvasTex(256, 256, (c) => {
       for (let i = 0; i < 36; i++) {
         const a = i * 2.388,
           near = i < 18,
@@ -247,7 +224,7 @@ export class Things {
       gloss: 0.82,
     });
     this.puddles = breakables
-      .filter((b) => b.kind === 'mug')
+      .filter((b) => b.kind === 'mug' || b.kind === 'cup')
       .map((b) => {
         const q = plane(
           this.root,
@@ -265,7 +242,7 @@ export class Things {
       });
     this.effects = group(this.g.scene);
     this.particles = [];
-    const sparkle = canvasTex(64, 64, (c, w, h) => {
+    const sparkle = canvasTex(64, 64, (c) => {
       c.fillStyle = '#fff7bf';
       c.beginPath();
       c.moveTo(32, 1);
@@ -289,12 +266,14 @@ export class Things {
       this.particles.push({ sp, t: 0 });
     }
     this.cursor = 0;
-    this.cursors = [0, 0, 0, 0];
+    this.cursors = [0, 0, 0, 0, 0];
     this.dust();
   }
   dust() {
     const pts = [];
-    for (let j = 0; j < 563; j++) pts.push(this.r(-4, 16), this.r(0.1, 2.85), this.r(-10, 10));
+    const { xmin, xmax, zmin, zmax } = bounds;
+    for (let j = 0; j < (xmax - xmin) * (zmax - zmin) * 1.22; j++)
+      pts.push(this.r(xmin, xmax), this.r(0.1, 2.85), this.r(zmin, zmax));
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', new T.Float32BufferAttribute(pts, 3));
     this.motes = new T.Points(
@@ -315,8 +294,6 @@ export class Things {
     this.r = rng(9331);
     this.cursor = 0;
     this.cursors.fill(0);
-    this.treatGroup.visible = game.mode !== 'menu';
-    this.marks.visible = game.mode === 'race';
     this.puddles.forEach((a) => {
       a.t = 0;
       a.q.visible = false;
@@ -333,7 +310,8 @@ export class Things {
     for (let i = 0; i < game.fish.length; i++) {
       if (!this.fishes[i]) {
         const q = this.gold.clone();
-        this.g.glow(q, 0xffb414, 0, 0, 0, 0.69, 0.71);
+        q.scale.setScalar(0.784);
+        this.g.glow(q, 0xffc653, 0, 0, 0, 0.524, 0.442);
         this.treatGroup.add(q);
         this.fishes[i] = q;
       }
@@ -342,36 +320,85 @@ export class Things {
       q.visible = true;
       q.position.set(f.x, f.y, f.z);
     }
-    this.props.forEach((q, i) => (q.visible = game.mode !== 'menu' || breakables[i].z < -0.83));
+    this.placeProps(game, true);
   }
   burst(p, n = 9) {
     for (let j = 0; j < n; j++) {
       const a = this.particles[this.cursor++ % this.particles.length];
       a.sp.visible = true;
-      a.t = this.r(0.22, 0.56);
-      a.sp.position.set(p.x, (p.y || 0) + 0.155, p.z);
+      a.t = this.r(0.18, 0.347);
+      a.sp.position.set(p.x, (p.y || 0) + 0.066, p.z);
       a.v = V(this.r(-0.81, 0.81), this.r(0.52, 1.73), this.r(-0.87, 0.87));
-      a.sz = this.r(0.08, 0.188);
+      a.sz = this.r(0.031, 0.093);
     }
   }
-  destroy(b, angle) {
-    const { kind, id } = b;
-    this.props[id].visible = false;
-    if (kind === 'tin') return;
-    const k = kind === 'tissue' ? 0 : 2;
-    this.scatter(b, angle, k, k === 0 ? 16 : kind === 'plates' ? 24 : 15);
-    if (kind === 'vase') this.scatter(b, angle, 1, 12);
-    if (kind === 'mug') {
-      this.scatter(b, angle, 3, 11);
-      this.puddles.find((a) => a.b.id === id).t = 1.97;
+  placeProps(game, reset = false) {
+    const camera = this.g.camera.position;
+    for (let i = 0; i < this.props.length; i++) {
+      const q = this.props[i],
+        b = game.props[i],
+        shadow = this.contactShadows[i];
+      const body = game.dynamics.bodies[i];
+      const close = Math.abs(b.x - camera.x) < 0.536 && Math.abs(b.z - camera.z) < 0.536;
+      const clipping =
+        close &&
+        Math.hypot(b.x - camera.x, b.z - camera.z) < 0.548 &&
+        camera.y < Math.max(body.position.y + 0.476, b.y + (b.kind === 'vase' ? 0.892 : 0.474));
+      const r = b.kind === 'vase' ? 0.933 : 0.416;
+      const onScreen =
+        reset ||
+        (!clipping &&
+          Math.abs(b.x - camera.x) < 12 &&
+          Math.abs(b.z - camera.z) < 12 &&
+          !this.g.visibility.hidden(camera, b.x, b.z, r, body.position.y + r));
+      q.visible = onScreen && !b.shattered && (game.mode !== 'menu' || b.z < -0.83);
+      shadow.visible = q.visible;
+      if (!q.visible) continue;
+      if (game.blend < 1 && b.broken && body.sleepState !== Body.SLEEPING) {
+        q.position.lerpVectors(body.previousPosition, body.position, game.blend);
+        q.quaternion.copy(body.previousQuaternion).slerp(aimRotation.copy(body.quaternion), game.blend);
+      } else {
+        q.position.copy(body.position);
+        q.quaternion.copy(body.quaternion);
+      }
+      q.children[0].position.y = -b.cy;
+      if (q.children[1]) {
+        q.children[1].visible = !b.spill;
+        q.children[1].position.y = -b.cy;
+      }
+      const base = b.broken ? floorAt(b, body.position.y + 0.014, 0.035) : b.y;
+      shadow.position.set(q.position.x, base + 0.014, q.position.z);
+      shadow.opacity = 0.64 * (1 - clamp((b.y - base) * 1.36));
     }
   }
-  scatter({ x, y, z }, angle, k, n) {
-    const start = [0, 40, 70, 132][k],
-      count = [40, 30, 62, 13][k];
+  spill(b, angle) {
+    if (b.kind === 'pencils') {
+      this.scatter(b, angle, 4, 7, 0.61);
+      return;
+    }
+    this.scatter(b, angle, 3, 11, 0.79);
+    const a = this.puddles.find((a) => a.b.id === b.id);
+    const x = b.x - 0.137 * sin(angle),
+      z = b.z - 0.137 * cos(angle);
+    a.q.position.set(x, floorAt({ x, z }, b.y + 0.18, 0.036) + 0.016, z);
+    a.t = 4.29;
+  }
+  destroy(b, angle, strength) {
+    if (b.kind === 'tissue') {
+      this.scatter(b, angle, 0, 10, strength);
+      return;
+    }
+    this.props[b.id].visible = false;
+    this.scatter(b, angle, 2, b.kind === 'plates' ? 24 : 15, strength);
+    if (b.kind === 'vase') this.scatter(b, angle, 1, 12, strength);
+    if ((b.kind === 'mug' || b.kind === 'cup') && !b.spill) this.spill(b, angle);
+  }
+  scatter({ x, y, z }, angle, k, n, strength = 1) {
+    const start = [0, 40, 70, 132, 145][k],
+      count = [40, 30, 62, 13, 20][k];
     for (let i = 0; i < n; i++) {
       let piece = this.shards[start + (this.cursors[k]++ % count)];
-      const s = this.r(0.67, 1.36);
+      const s = k === 4 ? 1 : this.r(0.67, 1.36);
       piece.active = true;
       piece.q.visible = true;
       piece.q.position.set(
@@ -389,12 +416,15 @@ export class Things {
         this.r(0.9, 3.74),
         this.r(-1.53, 1.53) - cos(angle) * 1.5
       );
+      piece.v.multiplyScalar(strength);
       piece.spin = V(this.r(-9, 9), this.r(-9, 9), this.r(-9, 9));
       piece.life = this.r(1.77, 4);
       piece.q.scale.setScalar(s);
     }
   }
-  update(game, t, dt, front = false) {
+  update(game, t, dt, front = false, film = false) {
+    this.treatGroup.visible = !film && game.mode !== 'menu';
+    this.marks.visible = !film && game.mode === 'race';
     const menu = game.mode === 'menu';
     this.motes.position.y = 0.113 * sin(t * 0.46);
     this.motes.position.x = 0.166 * cos(t * 0.361);
@@ -412,45 +442,28 @@ export class Things {
         d < 10.78 &&
         ahead > -0.24 &&
         ahead < 12.3 &&
+        !this.g.visibility.hidden(cam.position, f.x, f.z, 0.39, f.y + 0.318) &&
         game.phase !== 'inspect' &&
         game.phase !== 'result';
       if (q.visible) {
         q.rotation.set(
           0,
-          Math.atan2(cam.position.x - f.x, cam.position.z - f.z) + 0.48 * sin(t * 3 + i),
-          0.11 * sin(t * 3.47 + i * 1.01)
+          Math.atan2(cam.position.x - f.x, cam.position.z - f.z) + 0.594 * sin(t * 2.58 + i),
+          0.076 * sin(t * 3.47 + i * 1.01)
         );
-        q.position.y = f.y + 0.045 * sin(t * 3.1 + i);
+        q.position.y = f.y + 0.028 * sin(t * 3.1 + i);
       }
     }
-    this.props.forEach((obj, i) => {
-      const b = game.props[i];
-      obj.visible = !b.broken && Math.hypot(cam.position.x - b.x, cam.position.z - b.z) < 12;
-      if (b.kind === 'tin') {
-        const can = b.broken && game.rolling.find((v) => v.id === b.id);
-        if (can) {
-          obj.visible = true;
-          obj.position.set(can.x, can.y, can.z);
-          const q = obj.children[0];
-          q.position.set(-0.084, 0, 0);
-          q.rotation.set(can.spin, 0, -PI * 0.5, 'XYZ');
-          obj.rotation.y = can.angle;
-          obj.children[1].visible = false;
-          obj.scale.setScalar(clamp(can.life * 2));
-        } else if (!b.broken) {
-          const q = obj.children[0];
-          q.position.set(0, 0, 0);
-          q.rotation.set(0, 0, 0);
-          obj.children[1].visible = true;
-          obj.position.set(b.x, b.y + 0.013, b.z);
-          obj.scale.setScalar(1);
-        }
+    if (this.marks.visible)
+      for (const mark of this.marks.children) {
+        const pos = mark.position;
+        mark.visible = !this.g.visibility.hidden(cam.position, pos.x, pos.z, 0.478, 0.048);
       }
-    });
+    this.placeProps(game);
     for (const a of this.puddles) {
       a.t = Math.max(0, a.t - dt);
       a.q.visible = a.t > 0;
-      if (a.t > 0) a.q.scale.setScalar(clamp((1.97 - a.t) * 3.5) * clamp(a.t * 1.3));
+      if (a.t > 0) a.q.scale.setScalar(clamp((4.29 - a.t) * 2.97) * clamp(a.t * 1.3));
     }
     for (let s of this.shards) {
       if (!s.active) continue;
@@ -468,14 +481,32 @@ export class Things {
         s.v.z += (sin(s.phase + t * 7) * 2.25 - 0.91 * s.v.z) * dt;
         s.v.y = Math.max(s.v.y, -0.86);
       }
+      const px = pos.x,
+        pz = pos.z,
+        py = pos.y;
       pos.addScaledVector(s.v, dt);
-      const base = floorAt(pos, pos.y + 0.078) + 0.028;
+      if (s.rest < 3 && resolve(pos, { x: px, y: py, z: pz }, 0.022, solids, 0.043)) {
+        if (Math.abs(px + dt * s.v.x - pos.x) > 0.001) s.v.x *= -0.41;
+        if (Math.abs(pz + dt * s.v.z - pos.z) > 0.001) s.v.z *= -0.41;
+      }
+      const base = floorAt(pos, Math.max(py, pos.y) + 0.047, 0.032) + (s.kind === 0 ? 0.017 : 0.011);
       if (pos.y < base) {
         pos.y = base;
         s.v.y = Math.abs(s.v.y) * 0.323;
         s.v.x *= 0.72;
         s.v.z *= 0.72;
         s.spin.multiplyScalar(0.71);
+        if (s.v.y < 0.44) s.rest++;
+        if (s.kind === 2 && s.rest > 1) {
+          rot.x *= 0.63;
+          rot.z *= 0.63;
+        }
+        if (s.kind === 4 && s.rest > 0) {
+          rot.z += (-PI * 0.5 - rot.z) * clamp(dt * 23);
+          rot.x *= 0.72;
+          s.spin.x *= 0.34;
+          s.spin.z *= 0.34;
+        }
         if (s.kind === 0) {
           rot.x += (-PI * 0.5 - rot.x) * clamp(dt * 18);
           rot.y *= 0.72;

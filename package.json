@@ -1,6 +1,6 @@
 {
   "name": "midnight-zoomies",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "午夜猫车 · 家庭猫咪障碍赛",
@@ -10,9 +10,11 @@
     "test": "node --test tests/*.test.mjs",
     "test:browser": "npm run build && node --test tests/browser.e2e.mjs",
     "record": "node tools/record.mjs",
-    "preview": "node tools/preview.mjs"
+    "preview": "node tools/preview.mjs",
+    "benchmark": "node tools/benchmark.mjs"
   },
   "dependencies": {
+    "cannon-es": "0.20.0",
     "three": "0.180.0"
   },
   "devDependencies": {
