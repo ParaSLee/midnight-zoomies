@@ -2,7 +2,9 @@
 
 一款在深夜公寓里玩的单机 3D 猫咪竞速游戏。挑一只猫，和三只电脑控制的猫绕着家具比赛。也可以自由探索，打翻罐头、踩键盘，在主人赶来前装睡。
 
-**只想玩？** 在 GitHub 上打开 [index.html](./index.html)，点击文件右上角的下载按钮（Download raw file），再用 Chrome 或其他支持 WebGL 2 的浏览器打开下载的文件。游戏、模型、材质、界面和声音都在这一个文件里，离线可玩，无需安装依赖。
+**[在线玩《午夜猫车》](https://paraslee.github.io/midnight-zoomies/)** · 直接把这个链接发给朋友，打开就能玩，无需登录或下载。建议使用支持 WebGL 2 的浏览器，手机横屏体验更好。
+
+**离线游玩**　打开 [index.html](./index.html)，点击文件右上角的下载按钮（Download raw file），再用浏览器打开下载的文件。游戏、模型、材质、界面和声音都在这一个文件里，无需安装依赖。
 
 ![午夜猫车的选猫和模式选择画面](./演示/午夜猫车-封面.jpg)
 
@@ -70,6 +72,7 @@ npm run test:browser
 
 - `npm test` 检查赛道、物理、AI、主人追逐、计分、任务和回放一致性。
 - `npm run build` 从源码重新生成根目录下的单文件游戏，修改请写在 `src/` 中。
+- GitHub Pages 从 `gh-pages` 分支的根目录发布。更新线上游戏时，将测试过的 `index.html` 同步到该分支并保留 `.nojekyll`。只推送到 `main` 不会更新网站。
 - `npm run test:browser` 会先打包，再用本机 Chrome 对离线文件做键鼠和模拟触控测试。要测试 Playwright WebKit，可先运行 `npx playwright-core install webkit`，再运行 `BROWSER_ENGINE=webkit npm run test:browser`。浏览器截图保存在 `.shots/` 中。
 - 演示使用脚本输入方向和按键，按实际游戏规则逐帧渲染，声音来自同一套游戏音频。要重新录制，保持 `npm start` 运行，准备好 Chrome 和支持 H.264、AAC 的 FFmpeg。另开终端，分别运行 `npm run record` 和 `MODE=free npm run record`。可用 `FFMPEG` 指定可执行文件路径。
 
