@@ -1,0 +1,7 @@
+node_modules/
+.shots/
+.DS_Store
+*.log
+
+# 本地参考视频，游戏实机录像保存在「演示」目录
+/小红书-*.mp4
