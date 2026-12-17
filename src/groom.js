@@ -101,7 +101,8 @@ function roots({ index, pos, normals, weights, joint, uv }, count) {
 
 export const strandVertex = `
 uniform mat4 pose[24];
-uniform float hairScale,wind;
+uniform float hairScale,wind,arch;
+uniform int coat;
 attribute vec3 root;
 attribute vec3 axis;
 attribute vec2 locationUV;
@@ -129,10 +130,19 @@ void main(){
   float tuft=sin(163.*root.x+137.*root.y+116.*root.z);
   float crown=smoothstep(.41,.454,root.y);
   float length=mix(mix(.0128,.005,leg),.0044+.005*cheek+.001*crown,face);
+  float ruff=0.;
+  if(coat==5){
+    ruff=(1.-smoothstep(.321,.409,root.y))*smoothstep(.06,.237,root.y);
+    ruff=max(ruff,cheek*.89);
+    length*=1.31+ruff*(2.33+1.021*seed.w);
+  }
+  if(coat==4)length*=.812;
+  length*=1.+arch*.37;
   length*=.61+.684*seed.x+.46*pow(seed.y,5.)+.12*tuft;
   vec3 outward=normalize(vec3(root.x,(root.y-.379)*1.09,root.z+.289)+vec3(.0001,0.,0.));
   vec3 guide=mix(vec3(.015,-.378,1.),vec3(0.,-.985,.14),leg);
   guide=mix(guide,outward,face);
+  guide+=vec3(.211*tuft,-.886,-.61)*ruff;
   guide+=.431*(seed.xyz-.5)+vec3(.103*tuft,.026*sin(root.y*269.+root.z*419.),wind*.071);
   vec3 tangent=normalize(mat3(modelMatrix)*mat3(skin)*guide);
   vec3 dir=normalize(normal*(.514+.337*seed.w-.16*position.y)+(tangent-dot(tangent,normal)*normal));
@@ -140,7 +150,8 @@ void main(){
   vec3 p=start+dir*length*a+normal*(.000215+.001*face);
   vec3 across=normalize(cross(dir,view)+vec3(.00001,0.,0.));
   float wd=max(.000107+seed.z*.00012,hairScale*distance(cameraPosition,start)*.671);
-  p+=across*wd*position.x;
+  p+=across*wd*position.x*(1.+.381*ruff);
+  p.y-=ruff*.0055*a*a;
   vNormalW=normalize(normal+(seed.xyz-.5)*.109);
   vRest=root;
   vPos=p;

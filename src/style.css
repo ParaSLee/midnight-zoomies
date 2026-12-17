@@ -2635,3 +2635,76 @@ kbd {
     min-height: 36px;
   }
 }
+
+.catLine {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font:
+    900 clamp(12px, min(1.97vh, 3.26vw), 19px) / 1.21 'PingFang SC',
+    'Microsoft YaHei',
+    system-ui,
+    sans-serif;
+  color: #181622;
+  padding: 0.42em 0.83em;
+  background: var(--paper, #fff7e4);
+  border-radius: 1.15em 1.15em 1.15em 0.3em;
+  box-shadow:
+    0 0.17em var(--coat),
+    0 0 0 0.12em #171621,
+    0 0.34em 0.81em #12121b6b;
+  transform-origin: center bottom;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.catLine.gold {
+  --paper: #ffda79;
+}
+.catLine.snap {
+  color: #fff3c2;
+  --paper: #36202c;
+  font-style: italic;
+  letter-spacing: 0.03em;
+}
+@media (max-height: 468px) {
+  .catLine {
+    font-size: 11px;
+    padding: 0.33em 0.68em;
+  }
+}
+
+.sideModes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3.42%;
+}
+.sideModes .action > span {
+  justify-content: center;
+  gap: 0.565em;
+  padding: 0 0.31em;
+  font-size: 0.917em;
+  white-space: nowrap;
+}
+.sideModes [data-cmd='net'] {
+  background: linear-gradient(108deg, #1b364d94, #567a9f53);
+  box-shadow:
+    inset 0 0 0 1px #bcdfff66,
+    0 0.24em 0.97em #02040b2e;
+}
+.sideModes .icon-group {
+  color: #b6e4ff;
+}
+@media (max-aspect-ratio: 103/100) {
+  .menu {
+    --size: min(9.31vw, 5.16vh);
+  }
+  .picks {
+    gap: calc(var(--size) * 0.239);
+  }
+  .skinStrip {
+    gap: 1.17em;
+  }
+  .skinName {
+    min-width: 6.2em;
+  }
+}

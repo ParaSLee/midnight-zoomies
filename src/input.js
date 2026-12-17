@@ -1,3 +1,4 @@
+import { coats } from './coats.js';
 import { clamp } from './math.js';
 const actions = { Space: 'jump', KeyE: 'paw', KeyF: 'meow', KeyQ: 'center' };
 const specials = new Set([
@@ -31,6 +32,10 @@ export class Input {
     this.pointers = new Map();
     this.pad = { x: 0, z: 0 };
     const down = (e) => {
+      if (ui.modal === 'net' || ui.modal === 'scoreboard') {
+        if (e.code === 'Escape') command('net-back');
+        return;
+      }
       if (ui.modal === 'photo') return;
       if (e.ctrlKey || e.altKey || e.metaKey || !specials.has(e.code)) return;
       if (
@@ -74,7 +79,7 @@ export class Input {
       if (game.mode === 'menu') {
         if (e.code === 'Enter' || e.code === 'Space') command('race');
         if (e.code === 'ArrowLeft' || e.code === 'ArrowRight')
-          command('skin-' + ((game.skin + (e.code === 'ArrowRight' ? 1 : 3)) % 4));
+          command('skin-' + ((game.skin + (e.code === 'ArrowRight' ? 1 : coats.length - 1)) % coats.length));
         return;
       }
       this.key.add(e.code);
@@ -84,11 +89,12 @@ export class Input {
     window.addEventListener('keyup', (e) => this.key.delete(e.code));
     window.addEventListener('blur', () => this.clear());
     window.addEventListener('contextmenu', (e) => {
-      if (ui.modal !== 'photo') e.preventDefault();
+      if (ui.modal !== 'photo' && ui.modal !== 'net') e.preventDefault();
     });
     this.lastTap = null;
     window.addEventListener('pointerdown', (e) => {
-      if (ui.modal === 'photo' || e.button !== 0 || this.pointers.has(e.pointerId)) return;
+      if (ui.modal === 'net' || ui.modal === 'photo' || e.button !== 0 || this.pointers.has(e.pointerId))
+        return;
       const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
       if (game.replay) {
         if (!e.target.closest('button[data-cmd]')) command('hide');

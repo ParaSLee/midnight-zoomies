@@ -1,7 +1,7 @@
 import { FrameBudget } from './performance.js';
 import { clamp, cos, sin, damp, dampAngle, mod, TAU, PI } from './math.js';
 import { bounds, desk, track, trackMarkers, course, mapId, walls } from './level.js';
-import { cats, person, reaching, items, itemSpan, kinds } from './tiles.js';
+import { cats, expressions, person, reaching, items, itemSpan, kinds } from './tiles.js';
 import floor0 from './assets/plan0.webp';
 import floor1 from './assets/plan1.webp';
 import floor2 from './assets/plan2.webp';
@@ -10,10 +10,19 @@ import still0 from './assets/still0.webp';
 import still1 from './assets/still1.webp';
 import still2 from './assets/still2.webp';
 import still3 from './assets/still3.webp';
+import still4 from './assets/still4.webp';
+import still5 from './assets/still5.webp';
 import atlas from './assets/overhead.webp';
 
 const floors = [floor0, floor1, floor2, floor3];
-const stills = [__LITE__ ? document.querySelector('.loadingShot').src : still0, still1, still2, still3];
+const stills = [
+  __LITE__ ? document.querySelector('.loadingShot').src : still0,
+  still1,
+  still2,
+  still3,
+  still4,
+  still5,
+];
 const index = Object.fromEntries(kinds.map((k, i) => [k, i]));
 function load(src) {
   const image = new Image();
@@ -119,6 +128,13 @@ export class Overhead {
       visible: u > -0.04 && u < 1.04 && v > -0.04 && v < 1.04,
     };
   }
+  speechPoint(cat) {
+    const point = this.project(cat.x, cat.y, cat.z);
+    // The owner projection leaves space for a standing human. Locate
+    // cat lines just above the ears, independent of the portrait height.
+    point.y += 0.165 * innerHeight - ((this.scale * innerHeight) / this.height) * 0.427 - 5;
+    return point;
+  }
   ownerHead() {
     const o = this.owner;
     return this.project(o.x, 0, o.z);
@@ -155,7 +171,7 @@ export class Overhead {
     if (angle) c.rotate(-angle);
     c.drawImage(
       this.sheet,
-      (id % cols) * w,
+      (sheet.x || 0) + (id % cols) * w,
       y + Math.floor(id / cols) * h,
       w,
       h,
@@ -366,7 +382,24 @@ export class Overhead {
       }
     }
     c.restore();
-    this.tile(cats, 28 * p.id + frame, p.x, p.z, p.angle, cats.span * scale);
+    const a = p.act;
+    const pose =
+      p.swipe > 0.042 && p.aim
+        ? p.aim.leg
+        : a.flinch > 0.2
+          ? 2
+          : a.stamp > 0.21
+            ? 3
+            : a.groom > 0.24
+              ? 4
+              : a.arch > 0.14
+                ? a.jaw > 0.41
+                  ? 5
+                  : 6
+                : -1;
+    if (pose >= 0)
+      this.tile(expressions, expressions.cols * p.id + pose, p.x, p.z, p.angle, cats.span * scale);
+    else this.tile(cats, 28 * p.id + frame, p.x, p.z, p.angle, cats.span * scale);
   }
   frame(game, t, dt) {
     if (game.phase === 'menu') {
@@ -408,7 +441,7 @@ export class Overhead {
     this.resident(game.owner);
     for (let i = game.cats.length - 1; i >= 0; i--) {
       const a = game.cats[i];
-      if (this.visible(a)) this.runner(a, i === 0, t, game);
+      if (this.visible(a)) this.runner(a, a === game.player, t, game);
     }
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const q = this.fx[i];

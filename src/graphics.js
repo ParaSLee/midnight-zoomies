@@ -568,7 +568,9 @@ export class Graphics {
     // Three normally logs a rejected shader and leaves an empty surface.
     // Let startup select the other renderer before exposing a blank menu.
     r.debug.onShaderError = (gl, program, vs, fs) => {
-      const reason = gl.getProgramInfoLog(program) || gl.getShaderInfoLog(vs) || gl.getShaderInfoLog(fs);
+      const reason = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs)]
+        .filter(Boolean)
+        .join('\n');
       throw new Error('WebGL program unavailable. ' + (reason || 'Link failed'));
     };
     r.autoClear = true;

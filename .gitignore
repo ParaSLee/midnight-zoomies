@@ -5,3 +5,6 @@ node_modules/
 
 # 本地参考视频，游戏实机录像保存在「演示」目录
 /小红书-*.mp4
+
+# npm run pack:lan builds the download published on gh-pages
+/lan.zip

@@ -3,6 +3,7 @@ import { clearBoom } from './camera.js';
 import { installDetail, Visibility } from './visibility.js';
 import { V } from './graphics.js';
 import { swipeDuration } from './gait.js';
+import { coats } from './coats.js';
 import { Cat } from './cat.js';
 import { Flair } from './flair.js';
 import { Apartment } from './apartment.js';
@@ -39,7 +40,7 @@ export class Director {
     this.g = g;
     this.loadMap();
     this.flair = new Flair(g);
-    this.cats = [0, 1, 2, 3].map((i) => new Cat(g, i));
+    this.cats = coats.map((_, i) => new Cat(g, i));
     this.cam = g.camera;
     for (const cat of this.cats) cat.furs.forEach((o) => o.layers.enable(1));
     this.camS = 0;
@@ -108,13 +109,17 @@ export class Director {
     this.pounce = 0;
     this.faceCam = false;
     this.frameOwner = 0;
+    this.groupView = this.faceSide = this.manual = 0;
+    this.lastYaw = game.cameraYaw;
     this.snap = true;
     this.camS = this.sprint = this.impact = this.kick = this.up = 0;
+    for (const cat of this.cats) cat.show(false);
     this.things.reset(game);
   }
   effect(e) {
     if (e.type === 'scatter') this.things.destroy(e.prop, e.angle, e.strength);
     if (e.type === 'spill') this.things.spill(e.prop, e.angle);
+    if (e.type === 'slap' && e.p && dist(e.p, this.g.uniforms.focus.value) < 2.63) this.impact = 0.026;
     if (e.type === 'brush') this.impact = Math.max(this.impact, 0.018 * e.strength);
     if (e.type === 'fish') this.things.burst(e.p, 5);
     if (e.type === 'resetProps') this.things.props.forEach((q) => (q.visible = true));
@@ -221,6 +226,41 @@ export class Director {
       this.snap = true;
     }
     if (faceCam) yaw += PI;
+    // Ease off the centre line while the player stands still face to face.
+    // A manual drag takes precedence. Never rotate the input coordinate frame.
+    if (!race) {
+      if (Math.abs(game.cameraYaw - this.lastYaw) > 0.0001) this.manual = 3.1;
+      this.manual = Math.max(0, this.manual - dt);
+      this.lastYaw = game.cameraYaw;
+      let actor = null,
+        weight = 0;
+      if (
+        this.shake &&
+        !this.manual &&
+        !game.replay &&
+        c.nap < 0.1 &&
+        c.speed < 0.37 &&
+        dist(c, game.owner) > 2.47
+      ) {
+        for (const q of game.cats) {
+          if (q === c || !(q.listen || q.swipe || q.startled || c.swipe || c.startled)) continue;
+          const sep = dist(q, c);
+          if (sep > 1.53 || Math.abs(c.y - q.y) > 0.45) continue;
+          const ahead = sin(yaw) * (c.x - q.x) + cos(yaw) * (c.z - q.z);
+          const priority = step(1.53, 0.66, sep) * step(-0.1, 0.32, ahead);
+          if (priority > weight) {
+            weight = priority;
+            actor = q;
+          }
+        }
+      }
+      if (actor && this.groupView < 0.08) {
+        const l = cos(yaw) * (actor.x - c.x) - sin(yaw) * (actor.z - c.z);
+        this.faceSide = l > 0 ? 1 : -1;
+      }
+      this.groupView = damp(this.groupView, weight, weight ? 5.6 : 8.1, dt);
+      yaw += this.faceSide * this.groupView * (portrait ? 0.483 : 0.946);
+    }
     if (this.snap) this.camS = yaw;
     this.camS = dampAngle(this.camS, yaw, inspecting ? 4.6 : race ? 8.4 : 19, dt);
     this.sprint = damp(this.sprint, (c.boosting || game.frenzy > 0) && c.speed > 2.5 ? 1 : 0, 6.12, dt);
@@ -261,6 +301,10 @@ export class Director {
       originY += sin(pitch) * 1.59;
       distance *= cos(pitch);
       targetY -= pitch * 0.075;
+      speedFov -= this.groupView * (portrait ? 4.86 : 10.57);
+      originY -= this.groupView * 0.193;
+      targetY += this.groupView * 0.061;
+      distance -= this.groupView * (portrait ? 0.019 : 0.274);
     }
     if (inspecting) {
       targetY = faceCam ? 0.229 : portrait ? 0.439 : 0.581;
@@ -329,6 +373,10 @@ export class Director {
       cz + cs * this.boom + dz + sn * c.lean * offset
     );
     this.look.set(cx, targetY, cz);
+    if (!race) {
+      this.look.x -= sin(game.cameraYaw) * this.groupView * 0.32;
+      this.look.z -= cos(game.cameraYaw) * this.groupView * 0.32;
+    }
     // A low close-up at the line, then cut on the second count to the
     // entire pack. The normal chase rig keeps settling behind both shots.
     this.closeUp = standing && this.shake && !faceCam && t < 0.901;
@@ -400,7 +448,7 @@ export class Director {
     g.uniforms.mood.value = reaction ? 0.481 : this.closeUp ? 0.14 : shot ? 0.12 : 0;
     if (!this.closeUp && !reaction && !shot) {
       g.post.lens.value = this.position.distanceTo(this.look);
-      if (g.tier === 2) defocus = clamp(g.target.height * 0.00132, 0.66, 1.54);
+      if (g.tier === 2) defocus = clamp(g.target.height * 0.00132, 0.66, 1.54) + this.groupView * 1.493;
     }
     const pace = step(0.75, 3.7, c.travel ?? c.speed) * (0.704 + 0.296 * this.sprint);
     g.post.sharpness.value = defocus;
@@ -461,6 +509,7 @@ export class Director {
       const level = me ? (full ? 0 : 1) : d < 2.84 && tier === 2 ? 0 : medium && tier > 0 ? 1 : 2;
       if (me && (this.closeUp || this.reaction || (this.photo && tier > 0))) cat.detail(7);
       else if (me && this.shot && tier === 2 && d < 1.83) cat.detail(6);
+      else if (!me && this.groupView > 0.35 && d < 2.49 && tier === 2 && sep < 1.16) cat.detail(5, 0);
       else cat.detail(shells, level);
       cat.place(c.x, c.y, c.z, c.angle, c.ride >= 0 ? game.robots[c.ride].h : c.floor);
       const idle = game.phase === 'countdown';
@@ -486,6 +535,8 @@ export class Director {
       }
       cat.pose({
         time: t,
+        action: c.act,
+        aim: c.aim,
         phase: c.phase,
         terrain: cat.stance.begin(game, c),
         run: Math.max(c.jump * 0.79, walk, ready),
@@ -501,7 +552,7 @@ export class Director {
         look,
         sleep: c.nap,
         peek,
-        speak: speaking,
+        speak: c.response?.kind === 'wu' ? c.act.jaw : Math.max(speaking, c.act.jaw),
         swipe: c.swipe > 0 ? 1 - c.swipe / swipeDuration : 0,
         stumble: clamp(c.stumble / 0.42),
         up: Math.min(
@@ -565,6 +616,11 @@ export class Director {
     }
     this.g.uniforms.castStrength.value = this.g.tier === 0 ? 0 : menu ? 0.315 : 0.479;
     this.g.render(t);
+  }
+  speechPoint(cat) {
+    const x = cat.x - sin(cat.angle) * 0.198,
+      z = cat.z - cos(cat.angle) * 0.198;
+    return this.project(x, cat.y + 0.559 + 0.043 * cat.act.arch - 0.278 * cat.nap, z);
   }
   ownerHead() {
     this.owner.head.getWorldPosition(offset);

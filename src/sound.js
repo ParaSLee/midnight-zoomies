@@ -1,3 +1,4 @@
+import { coats } from './coats.js';
 import { Foley } from './foley.js';
 import { clamp, rng } from './math.js';
 const note = (n) => 440 * 2 ** ((n - 69) / 12);
@@ -92,11 +93,71 @@ export class Sound {
     o.start(t, this.random() * 0.6);
     o.stop(t + dur + 0.01);
   }
-  meow(id = 0) {
+  // A voiced "ao" narrows into "wu". Two moving resonances give the
+  // vowel change its character. Vary register and timing for each coat.
+  yowl(id, volume, out, fast = false) {
+    const c = this.ctx,
+      t = c.currentTime;
+    const pitch = coats[id].voice;
+    const len = (fast ? 0.49 : 0.63) * (1.04 - (pitch - 0.82) * 0.19);
+    const env = c.createGain(),
+      osc = c.createOscillator(),
+      amp = env.gain;
+    osc.type = 'sawtooth';
+    env.connect(out);
+    for (const [f, stop, gain, q] of [
+      [853, 436, 0.56, 4.2],
+      [1674, 926, 0.25, 5.1],
+      [2866, 1981, 0.071, 2.8],
+    ]) {
+      const formant = c.createBiquadFilter(),
+        strength = c.createGain();
+      formant.type = 'bandpass';
+      formant.Q.value = q;
+      formant.frequency.setValueAtTime(f * pitch, t);
+      formant.frequency.linearRampToValueAtTime(f * 1.09 * pitch, t + len * 0.23);
+      exp(formant.frequency, stop * pitch, t + len * 0.74);
+      strength.gain.value = gain;
+      osc.connect(formant);
+      formant.connect(strength);
+      strength.connect(env);
+    }
+    for (const [u, h, v] of [
+      [0, 246, 0],
+      [0.056, 321, 0.23],
+      [0.164, 489, 0.54],
+      [0.3, 524, 0.58],
+      [0.43, 471, 0.37],
+      [0.56, 415, 0.5],
+      [0.69, 403, 0.45],
+      [0.86, 347, 0.31],
+      [1, 268, 0],
+    ]) {
+      osc.frequency.linearRampToValueAtTime(h * pitch, t + len * u);
+      amp.linearRampToValueAtTime(v * volume, t + len * u);
+    }
+    const vib = c.createOscillator(),
+      depth = c.createGain();
+    vib.frequency.value = 23 + 5 * id;
+    depth.gain.value = 10 * pitch;
+    vib.connect(depth);
+    depth.connect(osc.frequency);
+    for (const node of [osc, vib]) {
+      node.start(t);
+      node.stop(t + len + 0.013);
+    }
+    this.noise(1642, len, 0.043 * volume, 1.4, 0, 664, out);
+  }
+  meow(id = 0, volume = 1, out = this.effects) {
     if (!this.ctx || !this.s.sound) return;
     if (!this.foley.failed) {
       const call = () =>
-        this.foley.play('call' + id, 0.637, [0.875, 1.032, 0.741, 0.943][id] * this.random(0.974, 1.031));
+        this.foley.play(
+          'call' + [0, 1, 2, 3, 3, 0][id],
+          0.637 * volume,
+          [0.875, 1.032, 0.741, 0.943, 0.716, 1.218][id] * this.random(0.974, 1.031),
+          out
+        );
       if (this.foley.buffer) call();
       else
         this.foley.ready.then(() => {
@@ -106,8 +167,8 @@ export class Sound {
     }
     const c = this.ctx,
       t = c.currentTime,
-      pitch = [1, 1.19, 0.88, 1.08][id],
-      len = [0.62, 0.48, 0.71, 0.57][id];
+      pitch = coats[id].voice,
+      len = [0.62, 0.48, 0.71, 0.57, 0.75, 0.513][id];
     const glide = [
       [0, 419],
       [0.11, 578],
@@ -119,7 +180,10 @@ export class Sound {
     ];
     const amp = c.createGain(),
       gain = amp.gain;
-    amp.connect(this.effects);
+    const bus = c.createGain();
+    bus.gain.value = volume;
+    amp.connect(bus);
+    bus.connect(out);
     for (let [u, v] of [
       [0, 0],
       [0.11, 0.23],
@@ -164,7 +228,7 @@ export class Sound {
     const f = this.foley;
     const { out, volume } = f.position(e.prop || e.p);
     const random = this.random;
-    if (volume < 0.035 && e.prop) return;
+    if (volume < 0.045 && (e.prop || e.p)) return;
     switch (e.type) {
       case 'click':
         this.tone(480, 0.081, 0.13, 'sine', 0, 694);
@@ -182,10 +246,50 @@ export class Sound {
         if (!f.play('chirrup', 0.454, 1.41)) this.meow(e.skin || 0);
         break;
       case 'answer':
-        f.play('chirrup', 0.481 * volume, [0.94, 1.147, 0.872, 1.032][e.skin], out);
+        this.yowl(e.skin, 0.665 * volume, out, f.game?.mode === 'race');
+        f.play('call' + [2, 0, 3, 1, 2, 1][e.skin], 0.234 * volume, coats[e.skin].voice * 1.04, out);
         break;
       case 'meow':
-        this.meow(e.skin);
+        this.meow(e.skin, volume, out);
+        if (e.challenge) this.yowl(e.skin, 0.49 * volume, out);
+        break;
+      case 'huff':
+        this.noise(6791, 0.194, 0.212 * volume, 1.71, 0, 2846, out);
+        this.noise(3940, 0.217, 0.161 * volume, 1.85, 0.063, 5323, out);
+        break;
+      case 'chew':
+        for (let i = 0; i < 4; i++) {
+          const delay = i * (f.game?.mode === 'race' ? 0.111 : 0.15);
+          this.tone((388 - 17 * i) * coats[e.skin].voice, 0.082, volume * 0.082, 'triangle', delay, 248, out);
+          this.noise(1296, 0.056, volume * 0.113, 2.7, delay + 0.035, 592, out);
+        }
+        break;
+      case 'clap':
+        this.noise(2260, 0.107, volume * 0.486, 1.34, 0, 558, out);
+        this.tone(871, 0.132, volume * 0.16, 'triangle', 0.014, 986, out);
+        this.tone(1306, 0.167, volume * 0.147, 'triangle', 0.078, 1522, out);
+        break;
+      case 'slap':
+        this.noise(1831, 0.097, volume * 0.47, 1.17, 0, 611, out);
+        this.tone(346, 0.123, volume * 0.28, 'sine', 0.001, 91, out);
+        this.tone(531 * coats[e.skin].voice, 0.164, volume * 0.171, 'triangle', 0.045, 863, out);
+        break;
+      case 'stamp':
+        for (const delay of [0, 0.037]) {
+          this.noise(619, 0.143, volume * 0.275, 1.6, delay, 231, out);
+          this.tone(139, 0.129, volume * 0.217, 'sine', delay, 62, out);
+        }
+        break;
+      case 'spring':
+        this.tone(172, 0.219, volume * 0.173, 'triangle', 0, 602, out);
+        break;
+      case 'touch':
+        if (e.soft) this.tone(141, 0.417, 0.084 * volume, 'triangle', 0, 81, out);
+        else this.meow(e.skin, 0.754 * volume, out);
+        break;
+      case 'groom':
+        this.noise(974, 0.108, 0.109 * volume, 2.21, 0, 1934, out);
+        this.noise(994, 0.143, 0.128 * volume, 2.47, 0.231, 1607, out);
         break;
       case 'jump':
         this.noise(495, 0.193, 0.154, 0.69, 0, 2514);
@@ -232,7 +336,7 @@ export class Sound {
         this.noise(5500, 0.37, 0.12, 3, 0, 2150);
         break;
       case 'swipe':
-        this.noise(1649, 0.245, 0.211, 0.71, 0, 310);
+        this.noise(1649, 0.19, 0.211 * volume, 0.71, 0, 310, out);
         break;
       case 'brush':
         this.noise(591, 0.126, 0.212 * e.strength, 1.15);

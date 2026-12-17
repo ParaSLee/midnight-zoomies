@@ -343,6 +343,7 @@ export class HumanPose {
     this.joints = bind.map((p) => p.clone());
     this.joints.push(V(), V(), V(), V());
     this.frame = new Matrix4();
+    this.previousJoints = this.joints.map((p) => p.clone());
     // Bones, radius, whether a cat can stand on this part of a resting body.
     this.capsules = [
       [0, 9, 0.147, true],
@@ -363,7 +364,15 @@ export class HumanPose {
       [23, 26, 0.042, false],
       [1, 5, 0.116, true],
       [13, 21, 0.097, true],
-    ].map(([from, to, radius, support]) => ({ a: this.joints[from], b: this.joints[to], radius, support }));
+    ].map(([from, to, radius, support]) => ({
+      a: this.joints[from],
+      b: this.joints[to],
+      radius,
+      support,
+      prevA: this.previousJoints[from],
+      prevB: this.previousJoints[to],
+      kind: from === 15 || from === 23 ? 'hand' : from >= 2 && from <= 7 ? 'foot' : 'body',
+    }));
     this.feet = [3, 7].map((i) => ({
       ankle: this.joints[i],
       toe: this.joints[i + 1],
@@ -524,12 +533,17 @@ export class HumanPose {
       if (stand > 0.978) plantFoot(M, 1 + j * 4, f, o, f.height - drop, dt, this.frame);
       else f.delta.set(0, 0, 0);
     }
+    for (let i = 0; i < this.joints.length; i++) this.previousJoints[i].copy(this.joints[i]);
     for (let i = 0; i < bind.length; i++)
       this.joints[i].copy(bind[i]).applyMatrix4(M[i]).applyMatrix4(this.frame);
     this.joints[24].set(0, 1.639, 0.012).applyMatrix4(M[17]).applyMatrix4(this.frame);
     this.joints[25].set(0.512, 0.836, 0.017).applyMatrix4(M[15]).applyMatrix4(this.frame);
     this.joints[26].set(-0.512, 0.836, 0.017).applyMatrix4(M[23]).applyMatrix4(this.frame);
     this.joints[27].set(0, 1.017, 0).applyMatrix4(M[0]).applyMatrix4(this.frame);
+    for (let i = 0; i < this.joints.length; i++) {
+      const prev = this.previousJoints[i];
+      if (dt <= 0 || dt > 0.05 || this.joints[i].distanceToSquared(prev) > 0.038) prev.copy(this.joints[i]);
+    }
     for (const f of this.feet) {
       f.previous.copy(f.center);
       f.center.lerpVectors(f.ankle, f.toe, 0.54);

@@ -7,6 +7,12 @@
 - [Mint · Bengal Cat](https://mint.gg/free-3d-models/bengal-cat) 的原始网格与贴图按页面标注的 CC0 使用。离线处理调整了身形与口鼻区，重新分配骨骼权重并生成细节层级。程序驱动身体、眼睛、毛发、耳朵、下颌、须、尾巴及四肢，生成不同花色。
 - [Grab3D · Man in T-Shirt](https://grab3d.com/models/characters/man-in-t-shirt/) 的角色、贴图与骨骼动画按页面标注的 CC0 使用。重新简化网格、采样步行与跑步，在游戏中叠加视线、转身、起床、停步与俯身等动作。
 
+墨宝和花卷的体型、花色和眼睛参考了两张家猫照片，头像和游戏中的猫都由游戏模型渲染。项目不包含原照片。
+
+## 猫咪互动
+
+叫阵的停顿、转头和接话参考了 [「老吴」底层代码](https://www.bilibili.com/video/BV1WNJy6jEG2/) 和 [两只猫贴脸对峙](https://www.bilibili.com/video/BV1ZwLR6WE89/)。跺爪和舔爪后回击的节奏参考了 [老吴撼地掌](https://www.bilibili.com/video/BV1i8bk69ERr/) 和 [舔着舔着就打起来了](https://www.bilibili.com/video/BV1Ru411z7QQ/)。动作由游戏骨骼驱动，叫声由 Web Audio 与下方音效库混合生成，未使用这些视频的画面或录音。
+
 ## 房间与物品
 
 下列模型、材质与环境全景来自 [Poly Haven 的 CC0 素材库](https://polyhaven.com/license)。游戏使用经过简化、裁选、压缩或合图的版本。
@@ -70,4 +76,5 @@
 ## 程序依赖
 
 - [Three.js](https://github.com/mrdoob/three.js) 用于渲染和矩阵运算，[cannon-es](https://github.com/pmndrs/cannon-es) 用于刚体物理，[fflate](https://github.com/101arrowz/fflate) 用于解压模型。三者的 MIT 许可全文随生成的 `index.html` 和 `lite.html` 分发。
+- 邀请二维码使用 [qrcode](https://github.com/soldair/node-qrcode) 和 [dijkstrajs](https://github.com/tcort/dijkstrajs)，扫码识别使用 [jsQR](https://github.com/cozmo/jsQR)。对应 MIT 与 Apache 2.0 许可随两个 HTML 文件分发。局域网服务使用 [ws](https://github.com/websockets/ws)，其 MIT 许可随开房包中的 `NOTICE.txt` 分发。
 - 开发与离线处理使用 esbuild、Playwright、NumPy、sharp、meshoptimizer 和 FFmpeg。工具的源码入口位于 [tools](./tools) 目录。玩游戏无需安装这些工具。

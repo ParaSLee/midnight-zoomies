@@ -281,7 +281,11 @@ test('The closest cat in view stops, turns to the player, answers once, then mov
   assert.equal(answer.length, 1);
   assert.equal(answer[0].p, friend);
   assert.ok(friend.speak > 0 && friend.listen > 0);
-  assert.ok(friend.attention < -0.39);
+  // Head and shoulders now turn together. Verify the world-space gaze,
+  // including the full body turn and approach to the speaker.
+  const aim = Math.atan2(friend.x - c.x, friend.z - c.z);
+  assert.ok(Math.abs(angleDiff(friend.angle + friend.attention, aim)) < 0.112);
+  assert.ok(dist(c, friend) < 0.88);
   assert.ok(friend.s < start + 0.11);
   for (let i = 0; i < 171; i++) g.step(dt);
   assert.ok(friend.speed > 0.4 && friend.s > start + 0.4);

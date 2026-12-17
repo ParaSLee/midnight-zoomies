@@ -1,5 +1,6 @@
 import { maps, selectMap, recordKey, bounds } from './level.js';
 import { readyTextures, releaseTextures } from './rig.js';
+import { validSkin, coats } from './coats.js';
 import { Game } from './game.js';
 import { FrameBlend } from './interpolate.js';
 import { Sound } from './sound.js';
@@ -7,6 +8,7 @@ import { Input } from './input.js';
 import { Replay } from './replay.js';
 import { Film } from './film.js';
 import { UI } from './ui.js';
+import { Party } from './net/party.js';
 import { clamp } from './math.js';
 
 const storeKey = 'midnight-zoomies.v1';
@@ -35,7 +37,12 @@ try {
   }
 } catch {}
 settings.map = clamp(Math.round(settings.map), 0, maps.length - 1);
-settings.skin = clamp(Math.round(settings.skin), 0, 3);
+settings.skin = clamp(Math.round(settings.skin), 0, coats.length - 1);
+// Opening a character link previews that cat without replacing a returning
+// player's saved choice. Only an explicit pick changes the default.
+let preferredSkin = settings.skin;
+const preview = coats.findIndex((c) => c.name === query.get('cat'));
+if (validSkin(preview)) settings.skin = preview;
 settings.laps = clamp(Math.round(settings.laps), 1, 3);
 settings.level = clamp(Math.round(settings.level), 0, 2);
 settings.quality = query.get('quality') === 'low' ? 0 : clamp(Math.round(settings.quality), 0, 2);
@@ -53,7 +60,7 @@ function showRetry() {
 }
 function save() {
   try {
-    localStorage.setItem(storeKey, JSON.stringify(settings));
+    localStorage.setItem(storeKey, JSON.stringify({ ...settings, skin: preferredSkin }));
   } catch {}
 }
 
@@ -129,6 +136,50 @@ async function main() {
   let fixed = false,
     testClock = false;
   const step = 1 / 90;
+  const party = new Party(game, settings, ui, controls, {
+    home() {
+      const mapChanged = game.map !== settings.map;
+      reset();
+      if (mapChanged)
+        readyTextures()
+          .then(() => {
+            if (!lost && game.mode === 'menu') return g.warm();
+          })
+          .catch(showRetry);
+      refresh = 2;
+    },
+    async prepare(round) {
+      reset(round.mode, false, round);
+      await readyTextures();
+      if (lost || !game.multiplayer) return;
+      await g.warm();
+      if (lost || !game.multiplayer) return;
+      render(0);
+      g.checkDevice?.();
+    },
+    pause() {
+      command('pause');
+    },
+    capture() {
+      sample.capture(game);
+    },
+    received(first) {
+      time = game.time;
+      if (first) {
+        acc = 0;
+        previous = performance.now();
+        if (party.guest && !lost) {
+          // A fresh client must not blend from the empty starting grid to
+          // an in-progress round, even if the room is currently paused.
+          sample.reset(game);
+          view.snap = true;
+          render(0);
+        }
+        canvas.focus({ preventScroll: true });
+      }
+      if (first || game.paused || game.phase === 'result') refresh = 1;
+    },
+  });
   function apply() {
     if (g.budget.set(settings.quality)) g.resize();
     view.shake = settings.shake ? 1 : 0;
@@ -144,6 +195,11 @@ async function main() {
   }
   game.onEvent = (e) => {
     if (e.type === 'reset') return;
+    if (game.multiplayer) {
+      if (e.type === 'result') return;
+      party.collect(e);
+      if (e.to >= 0 && e.to !== game.player.i) return;
+    }
     view.effect(e);
     sound.event(e);
     ui.event(e, game);
@@ -173,7 +229,7 @@ async function main() {
     controls.clear();
     ui.results(lastResult.stats, lastResult.improved);
   }
-  function reset(mode = 'menu', replaying = false) {
+  function reset(mode = 'menu', replaying = false, round = null) {
     acc = 0;
     time = 0;
     controls.clear();
@@ -182,7 +238,8 @@ async function main() {
       tape.clear();
       lastResult = null;
     }
-    game.reset(mode, settings.skin, settings.laps, settings.level, settings.map);
+    if (round) game.reset(mode, round.seats[0], round.laps, round.level, round.map, round.seats, round.seat);
+    else game.reset(mode, settings.skin, settings.laps, settings.level, settings.map);
     game.replay = replaying;
     sample.reset(game);
     view.reset(game);
@@ -259,6 +316,7 @@ async function main() {
   }
   function takePhoto() {
     if (
+      game.multiplayer ||
       !PhotoMode ||
       view.photo ||
       game.mode === 'menu' ||
@@ -297,6 +355,8 @@ async function main() {
     if (cmd !== 'pause' || !document.hidden) sound.unlock();
     if (cmd !== 'volume' && !cmd.startsWith('skin-')) sound.event({ type: 'click' });
     const [key, arg] = cmd.split('-');
+    if (key === 'net') return party.command(cmd);
+    if (party.loading) return;
     if (key === 'photo') return takePhoto();
     if (['laps', 'level', 'music', 'sound', 'shake', 'quality', 'tips', 'night'].includes(key)) {
       settings[key] = ['laps', 'level', 'quality'].includes(key) ? Number(arg) : !!Number(arg);
@@ -356,7 +416,16 @@ async function main() {
         reset(key);
         break;
       case 'skin':
-        settings.skin = Number(arg);
+        if (!validSkin(Number(arg))) break;
+        preferredSkin = settings.skin = Number(arg);
+        if (query.has('cat')) {
+          const url = new URL(location.href);
+          url.searchParams.delete('cat');
+          try {
+            history.replaceState(null, '', url.href);
+          } catch {}
+          query.delete('cat');
+        }
         ui.skin(settings.skin);
         save();
         game.reset('menu', settings.skin, settings.laps, settings.level, settings.map);
@@ -373,7 +442,11 @@ async function main() {
       case 'pause':
         if (game.phase !== 'result' && game.mode !== 'menu') {
           controls.clear();
-          game.paused = true;
+          if (party.guest) party.sendDrive(true);
+          else {
+            game.paused = true;
+            if (party.host) party.publish();
+          }
           ui.pause(game);
           sound.paused = true;
           sound.levels();
@@ -404,7 +477,10 @@ async function main() {
         break;
       case 'resume':
       case 'close':
-        game.paused = false;
+        if (!party.guest) {
+          game.paused = false;
+          if (party.host) party.publish();
+        }
         ui.close();
         previous = performance.now();
         controls.clear();
@@ -427,15 +503,20 @@ async function main() {
         game.step(step, replayInput);
       } else {
         const input = typeof read === 'function' ? read(game) : read;
-        if (game.mode === 'race' && !game.paused) tape.record(game, input);
-        game.step(step, input);
+        if (game.multiplayer) {
+          game.step(step, input, party.inputs());
+          party.afterStep();
+        } else {
+          if (game.mode === 'race' && !game.paused) tape.record(game, input);
+          game.step(step, input);
+        }
       }
       acc -= step;
     }
     time += dt;
   }
   function render(dt) {
-    view.frame(sample.sample(game, acc / step), time, dt);
+    view.frame(sample.sample(game, party.guest && game.multiplayer ? party.alpha : acc / step), time, dt);
     if (view.photo) {
       view.photo.finish(canvas);
       return;
@@ -465,6 +546,8 @@ async function main() {
     const interval = (now - previous) * 0.001;
     let dt = clamp(interval, 0, 0.09);
     previous = now;
+    if (party.loading) return;
+    if (party.playing && party.guest) party.status();
     if (!testClock) sound.update(game);
     if (game.paused || game.phase === 'result' || document.hidden || testClock) {
       if (refresh > 0) {
@@ -476,7 +559,10 @@ async function main() {
     if (!fixed) {
       if (g.budget.sample(interval)) g.resize();
       dt *= rate();
-      advance(dt);
+      if (party.playing && party.guest) {
+        party.sendDrive();
+        time = Math.min(time + dt, game.time + 0.06);
+      } else advance(dt);
     }
     render(dt);
     frames++;
@@ -490,7 +576,15 @@ async function main() {
   function pauseFocus() {
     controls.clear();
     view.photo?.fingers.clear();
-    if (game.mode !== 'menu' && game.phase !== 'result' && !game.paused) command('pause');
+    if (party.guest) party.sendDrive(true);
+    else if (
+      !party.loading &&
+      (!party.host || document.hidden || lost) &&
+      game.mode !== 'menu' &&
+      game.phase !== 'result' &&
+      !game.paused
+    )
+      command('pause');
     sound.paused = true;
     sound.levels();
   }
@@ -514,6 +608,11 @@ async function main() {
     if (g.lite) return;
     e.preventDefault();
     view.photo?.exit();
+    if (party.host && party.playing) {
+      game.paused = true;
+      party.publish();
+      ui.pause(game);
+    }
     pauseFocus();
     lost = true;
     message('图形设备已断开，正在恢复画面…');
@@ -556,6 +655,7 @@ async function main() {
       time = 1;
     }
     window.dev = {
+      party,
       stats: () => ({
         ...g.stats(),
         fps,
@@ -594,6 +694,7 @@ async function main() {
     loader.remove();
   }
   previous = performance.now();
+  party.openInvite();
   window.dispatchEvent(new Event('game-ready'));
   requestAnimationFrame(loop);
 }

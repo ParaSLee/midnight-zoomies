@@ -18,6 +18,8 @@ const vertex =
 attribute vec3 rest;
 attribute float part;
 uniform float shellCount;
+uniform int coat;
+uniform float arch;
 uniform float wind;
 
 void main(){
@@ -35,6 +37,16 @@ void main(){
   vec3 radial=normalize(vec3(p.x,p.y-.379,p.z+.29)+vec3(.0001,0.,0.));
   groom=mix(groom,radial,face);
   if(bodyPart==5){len=.0075;groom=vec3(0.,-.08,1.);}
+  if(coat==4)len*=.812;
+  if(coat==5){
+    float bib=(1.-smoothstep(.332,.392,p.y))*smoothstep(.081,.22,p.y);
+    float fluff=bib*smoothstep(.032,.078,abs(p.x)+.031)+smoothstep(.049,.078,abs(p.x))*face;
+    float fringe=1.-smoothstep(.415,.448,p.y);
+    len*=1.+(.36+2.69*fluff)*fringe;
+    groom.y-=.78*fluff;
+    if(bodyPart==5)len=.023;
+  }
+  len*=1.+arch*(1.-leg)*.61;
   vec3 direction=n*(.82-.17*shell)+(groom-n*dot(groom,n))*(.63+wind*.48)*(.43+shell);
   vec4 wp=modelMatrix*vec4(position+direction*shell*len,1.);
   vNormalW=(vec4(normalMatrix*n,0.)*viewMatrix).xyz;
@@ -77,12 +89,14 @@ vec3 eyeColor(vec2 xy,float side,vec3 p,vec3 V){
   // the reflected window when the viewer moves across the room.
   vec2 uv=(a-glance)*vec2(72.2,79.8)-localView.xy*.147;
   float theta=atan(uv.y,uv.x);
+  if(coat==4)uv*=.908;
   float rad=length(uv);
   float ray=n2(vec2(theta*57.,rad*9.))-.5;
   float beam=n2(vec2(theta*127.,rad*.9))-.5;
   float fil=n2(vec2(theta*26.,rad*2.2))-.5;
   vec3 iris=coat==0?vec3(.876,.637,.253):coat==1?vec3(.675,.739,.411):
-            coat==2?vec3(.559,.719,.509):vec3(.774,.823,.298);
+            coat==2?vec3(.559,.719,.509):coat==4?vec3(1.042,.717,.149):
+            coat==5?vec3(.687,.683,.327):vec3(.774,.823,.298);
   iris=mix(iris,vec3(.493,.32,.109),.514*(1.-smoothstep(.42,.81,rad)));
   float web=n2(vec2(theta*74.+3.9*fil,rad*4.3+beam*1.6))-.5;
   float ring=1.-smoothstep(.0,.08,abs(rad-.67+.037*fil));
@@ -90,7 +104,7 @@ vec3 eyeColor(vec2 xy,float side,vec3 p,vec3 V){
   iris+=vec3(.058,.074,.083)*ring;
   iris*=.387+.681*(1.-smoothstep(-.65,.231,uv.y+side*uv.x*-.127));
   iris*=.694+.285*smoothstep(.289,.782,rad);
-  vec2 lens=uv/vec2(pupil,.768);
+  vec2 lens=uv/vec2(pupil,coat==4?.708:coat==5?.713:.768);
   // A constricted pupil tapers to a point at both ends in bright rooms.
   float shape=length(lens)+.428*(1.-smoothstep(.185,.51,pupil))*abs(lens.x*lens.y);
   vec3 black=vec3(.016,.019,.024)+vec3(.009,.014,.018)*zz;
@@ -121,6 +135,12 @@ vec3 eyeColor(vec2 xy,float side,vec3 p,vec3 V){
   spec+=horizon*vec3(.157,.213,.229);
   float caustic=(1.-smoothstep(.018,.097,abs(rad-.782)))*smoothstep(.324,.734,-uv.y);
   spec+=caustic*vec3(.258,.167,.084)*(.914+fil*.41);
+  // A lid shadows the upper limbus, particularly on the squinting calico.
+  if(coat>=4){
+    float shade=smoothstep(-.17,.729,uv.y);
+    spec*=mix(.62,.29,shade);
+    eye*=1.-.21*shade;
+  }
   return eye*(.91+.07*mood)+spec*(1.-.77*smoothstep(.48,.878,uv.y));
 }
 void main(){
@@ -147,11 +167,16 @@ void main(){
   n=normalize(mix(n,faceN,cheek*.941));
   float eyeGate=face*step(.242,-p.z);
   float lids=max(0.,closed-peek*(side<0.?.857:.278));
-  vec2 xy=vec2(p.x-side*.0342,p.y-.4033);
-  vec2 lid=vec2(xy.x*side,xy.y-xy.x*side*.133);
+  vec2 xy=vec2(ax-.0342,p.y-.4033);
+  if(coat==4)xy=vec2(ax-.0311,p.y-.4008)*vec2(1.243,1.213);
+  if(coat==5)xy=vec2(ax-.0326,p.y-.4016)*vec2(1.191,1.182);
+  xy.x*=side;
+  vec2 lid=vec2(xy.x*side,xy.y-xy.x*side*(coat==5?.076:.133));
+  if(coat==4)lid.y*=.864;
+  if(coat==5)lid.y*=1.141;
   float w=lid.x/.01535;
   float arch=pow(max(0.,1.-w*w),.713);
-  float top=arch*mix(.01167,-.003,lids);
+  float top=arch*mix(coat==5?.0097:.01167,-.003,lids);
   float bottom=arch*mix(-.00983,-.0035,lids);
   float socket=min(min(top-lid.y,lid.y-bottom),.01535-abs(lid.x));
   float eye=eyeGate*smoothstep(-.00033,.00033,socket)*(1.-smoothstep(.765,.91,lids));
@@ -230,16 +255,54 @@ void main(){
     float inner=face*smoothstep(.427,.449,p.y)*smoothstep(.029,.046,ax)*smoothstep(.198,.232,-p.z);
     col=mix(col,tex*vec3(.75,.677,.699)+vec3(.011,.004,.008),inner*smoothstep(.16,.411,tex.r)*.76);
   }
+  if(coat==4){
+    // A cool sheen across a very dark base, a tiny tuft on the chest.
+    float tuft=tail?0.:edge(oval(q,vec3(.004,.255,-.207),vec3(.0045,.0061,.016)));
+    vec3 velvet=vec3(.069,.065,.067)*(.675+.618*coatShade+.129*fiber);
+    col=mix(velvet,vec3(.361,.346,.33),tuft*.74);
+    mask=1.;
+    dark=velvet;
+  }
+  if(coat==5){
+    // Split mask, white blaze and a separate apricot spot on the muzzle.
+    // The cat faces local -Z, so +X is the left side of a front portrait.
+    vec3 cream=vec3(.974,.954,.913)*(.912+.123*coatShade);
+    vec3 soot=vec3(.085,.074,.082)*(.767+.554*coatShade);
+    float stripe=.54+.46*cos(q.y*258.+sin(21.*q.z+5.3)*.64+q.x*59.);
+    vec3 apricot=mix(vec3(.635,.341,.153),vec3(.992,.714,.436),
+       clamp(coatShade*.91+.237-.278*stripe+.189*clump,.0,1.));
+    float hood=smoothstep(.315,.364,p.y)*smoothstep(.098,.183,-p.z);
+    float blaze=abs(q.x-.004)-.020+(q.y-.393)*.41;
+    float maskEdge=min(max(blaze,q.z+.231),q.y-.38+.044*q.x);
+    float part=edge(q.x-.005-.426*(q.y-.433));
+    float muzzleSpot=edge(oval(q,vec3(-.014,.363,-.285),vec3(.015,.009,.016)));
+    float saddle=oval(q,vec3(.065,.299,.051),vec3(.085,.086,.09));
+    float ginger=max(oval(q,vec3(-.062,.308,-.037),vec3(.086,.084,.064)),
+                     oval(q,vec3(.012,.295,.157),vec3(.097,.086,.093)));
+    float gingerMask=max(mix(edge(ginger),edge(maskEdge)*(1.-part),hood),muzzleSpot);
+    float inkMask=mix(edge(saddle),edge(maskEdge)*part,hood);
+    if(tail) {
+      gingerMask=1.-smoothstep(.07,.51,st.y);
+      inkMask=smoothstep(.35,.48,st.y)*(1.-smoothstep(.83,.958,st.y));
+      apricot*=1.-.37*tip;
+    }
+    col=mix(mix(cream,apricot,gingerMask),soot,inkMask);
+    mask=max(gingerMask,inkMask);
+    dark=col;
+    milk=cream;
+  }
   float ear=face*smoothstep(.418,.447,p.y)*smoothstep(.027,.054,ax)*smoothstep(.192,.237,-p.z);
   ear*=smoothstep(.028,.18,tex.b-tex.g+.105)*smoothstep(.245,.57,tex.r);
   float nose=1.-smoothstep(.0079,.0102,length(vec2(ax*.75,(p.y-.3759)*1.26)));
   nose*=face*smoothstep(.284,.291,-p.z);
   float mouth=face*smoothstep(.266,.273,-p.z)*(1.-smoothstep(.36,.372,p.y))*
       (1.-smoothstep(.16,.45,coatShade))*(1.-smoothstep(.019,.027,ax));
-  col=mix(col,tex*vec3(1.,.849,.821),max(max(nose,mouth),ear));
+  if(coat==4)col=mix(col,tex*vec3(.331,.216,.231),max(nose,ear*.59));
+  else col=mix(col,tex*vec3(1.,.849,.821),max(max(nose,mouth),ear));
   float wet=0.;
   if(nose>.018){
     vec2 uvN=vec2(ax/.0126,(p.y-.3762)/.0066);
+    if(coat>=4)uvN*=vec2(1.165,1.065);
     float s=uvN.x,h=uvN.y;
     float d=max(h+.38*s*s-.86,max(-h-1.+.794*pow(s,1.54),s-.957));
     float skin=nose*(1.-smoothstep(-.06,.17,d));
@@ -250,7 +313,7 @@ void main(){
     nostril*=smoothstep(.23,.51,s)*(1.-smoothstep(.79,.965,s));
     nostril=max(nostril,1.-smoothstep(.63,1.17,length((uvN-vec2(.683,-.124))/vec2(.162,.259))));
     float groove=(1.-smoothstep(.018,.085,s))*(1.-smoothstep(-.63,-.18,h));
-    vec3 leather=coat==3?vec3(.164,.101,.112):vec3(.789,.415,.421);
+    vec3 leather=coat==4?vec3(.057,.044,.047):coat==5?vec3(.844,.538,.515):coat==3?vec3(.164,.101,.112):vec3(.789,.415,.421);
     leather*=.82+.21*h+.148*pores-.21*s*s;
     leather=mix(leather,vec3(.066,.033,.038),max(nostril,groove*.69));
     col=mix(col,leather,skin);
@@ -289,7 +352,7 @@ void main(){
     }
     if(sole<1.){
       if(shell>0.)discard;
-      col=mix(col,vec3(.563,.337,.31),1.-smoothstep(.76,1.,sole));
+      col=mix(col,coat==4?vec3(.113,.089,.097):vec3(.563,.337,.31),1.-smoothstep(.76,1.,sole));
     }
   }
   col*=1.+detail*(grainLight*.163+shell*.056);
@@ -307,7 +370,8 @@ void main(){
     float brow=1.-smoothstep(.87,1.769,orbit);
     shade*=1.-brow*eyeGate*.28;
     float fuzz=pow(sat(.36+n.y*.44+n.z*.226),2.)*(.1+.15*grainLight);
-    shade+=fuzz*vec3(.471,.567,.762)*mood;
+    shade+=fuzz*vec3(.471,.567,.762)*mood*(coat==4?.39:1.);
+    if(coat==4)shade+=vec3(.018,.021,.027)*rim*(1.+clump);
   }
   // The mouth follows the jaw skin weights. Shade the wet lip, tongue
   // and tips of the canines on that surface instead of projecting a plane.
@@ -371,6 +435,7 @@ export function furMaterial(g, coat) {
       closed: { value: 0 },
       peek: { value: 0 },
       wind: { value: 0 },
+      arch: { value: 0 },
       glance: { value: new T.Vector2() },
     },
   });

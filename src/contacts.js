@@ -3,9 +3,14 @@ import { solids, bed, track, vacuumTop } from './level.js';
 import { pillowTop } from './surfaces.js';
 import { blocked } from './occlusion.js';
 import { stridePhase } from './gait.js';
+import { openPath, width, profile } from './impact.js';
+import { catBump, touched } from './social.js';
 
-const ends = [-0.179, 0, 0.139];
-const axes = [0.088, 0.102, 0.099];
+// The centre and hips carry body weight. Unlike these two probes, the
+// head turns and extends independently. Share it with the moving paw sweep.
+const ends = [0, 0, 0.139];
+const axes = [0, 0.102, 0.099];
+const headBody = {};
 const pushPoint = { x: 0, z: 0 };
 
 // The nose can hang over a book while the forepaws still have to clear it.
@@ -33,7 +38,7 @@ function testProfile(c, p, blocks, angle, pad, solve) {
       for (let i = 0; i < n; i++) {
         const h = levels[i] * (1 - 0.634 * c.nap);
         if (c.y + h >= ob.h) continue;
-        const r = radii[i] + pad;
+        const r = radii[i] * (i === 2 ? 1 : width(c)) + pad;
         const k = offsets[i] + (i === 2 ? reach : i === 1 ? 0.298 * reach : 0);
         const x = p.x + sx * k - ob.x,
           z = p.z + sz * k - ob.z;
@@ -70,8 +75,55 @@ function testProfile(c, p, blocks, angle, pad, solve) {
 export function barrier(c, p, blocks, angle = c.angle, pad = 0) {
   return testProfile(c, p, blocks, angle, pad, false);
 }
+// A secondary probe can become embedded when the body turns on a narrow
+// ledge. Prefer short corrections on the original side of every partition.
+// The search is only needed after a much larger correction than one stride.
+function recover(p, c) {
+  const from = { x: c.x, y: c.y + 0.162, z: c.z };
+  const to = { ...from };
+  const walls = solids.filter((b) => b.wall);
+  const candidate = {};
+  const isSafe = () => {
+    to.x = candidate.x;
+    to.z = candidate.z;
+    return openPath(from, to, 0.001, walls) && !barrier(c, candidate, solids);
+  };
+  for (let ring = 0; ring <= 24; ring++) {
+    const n = ring ? 24 : 1;
+    for (let i = 0; i < n; i++) {
+      const a = (Math.PI * 2 * i) / n;
+      candidate.x = c.x + cos(a) * ring * 0.078;
+      candidate.z = c.z + sin(a) * ring * 0.078;
+      if (!isSafe()) continue;
+      testProfile(c, candidate, solids, c.angle, 0, true);
+      if (!isSafe() || Math.hypot(candidate.x - c.x, candidate.z - c.z) > ring * 0.078 + 0.09) continue;
+      p.x = candidate.x;
+      p.z = candidate.z;
+      return;
+    }
+  }
+  p.x = c.x;
+  p.z = c.z;
+}
 export function slideCat(p, c) {
-  return testProfile(c, p, solids, c.angle, 0, true);
+  const dx = p.x - c.x,
+    dz = p.z - c.z;
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.079));
+  let hit;
+  for (let j = 1; j <= n; j++) {
+    if (n > 1) {
+      p.x = c.x + (dx * j) / n;
+      p.z = c.z + (dz * j) / n;
+    }
+    const beforeX = p.x,
+      beforeZ = p.z;
+    const ob = testProfile(c, p, solids, c.angle, 0, true);
+    if (!ob) continue;
+    hit = ob;
+    if (Math.abs(beforeX - p.x) > 0.171 || Math.abs(beforeZ - p.z) > 0.171) recover(p, c);
+    break;
+  }
+  return hit;
 }
 
 // Top of a horizontal capsule under a paw. A standing calf or a swinging
@@ -121,7 +173,7 @@ export function bedHeight(game, c, base) {
 function move(game, c, dx, dz, bias = 0) {
   const fromX = c.x,
     fromZ = c.z;
-  if (game.mode === 'free' && c === game.player) {
+  if (game.mode === 'free' && (c.human || c.excursion || c.response)) {
     pushPoint.x = fromX + dx;
     pushPoint.z = fromZ + dz;
     slideCat(pushPoint, c);
@@ -162,15 +214,17 @@ export function palmContact(person, side, c, blocks = solids) {
   const inv = 1 / Math.max(0.000001, dx * dx + dy * dy + dz * dz);
   const sx = sin(c.angle),
     sz = cos(c.angle);
+  profile(c, 0, headBody);
   for (let j = 0; j < 3; j++) {
-    const x = c.x + sx * ends[j],
-      y = c.y + (j === 0 ? 0.282 : 0.215) * (1 - 0.54 * c.nap),
-      z = c.z + sz * ends[j];
+    const x = j ? c.x + sx * ends[j] : headBody.x,
+      y = j ? c.y + 0.224 - 0.13 * c.nap : headBody.y,
+      z = j ? c.z + sz * ends[j] : headBody.z;
+    const radius = j ? axes[j] * width(c) : headBody.r;
     const t = clamp(((x - wrist.x) * dx + (y - wrist.y) * dy + (z - wrist.z) * dz) * inv);
     const px = wrist.x + t * dx,
       py = wrist.y + t * dy,
       pz = wrist.z + t * dz;
-    if ((px - x) ** 2 + (py - y) ** 2 * 0.72 + (pz - z) ** 2 > (axes[j] + 0.042) ** 2) continue;
+    if ((px - x) ** 2 + (py - y) ** 2 * 0.72 + (pz - z) ** 2 > (radius + 0.042) ** 2) continue;
     const elbow = person.joints[i - 1];
     const reach = { x: elbow.x, y: elbow.y, z: elbow.z, tx: x, ty: y, tz: z };
     if (!blocks.some((b) => blocked(reach, b, 0.038))) return true;
@@ -178,7 +232,7 @@ export function palmContact(person, side, c, blocks = solids) {
   return false;
 }
 
-function personContact(game, c) {
+function personContact(game, c, dt) {
   const o = game.owner;
   if (dist(o, c) > 1.55 || c.onOwner || (o.sit < 0.11 && c.y >= bed.h - 0.041)) return;
   const sx = sin(c.angle),
@@ -186,49 +240,80 @@ function personContact(game, c) {
   let depth = 0,
     nx = 0,
     nz = 0;
-  for (const { a, b, radius: r } of game.person.capsules) {
-    if (c.y > Math.max(a.y, b.y) + r - 0.012 || c.y + 0.395 < Math.min(a.y, b.y) - r) continue;
+  profile(c, 0, headBody);
+  let approach = 0,
+    part = 'body';
+  for (const { a, b, radius: r, prevA, prevB, kind } of game.person.capsules) {
+    if (c.y > Math.max(a.y, b.y) + r - 0.012 || c.y + 0.469 < Math.min(a.y, b.y) - r) continue;
     const dx = b.x - a.x,
       dy = b.y - a.y,
       dz = b.z - a.z;
     const scale = 1 / (dx * dx + dy * dy + dz * dz + 0.000001);
     for (let i = 0; i < 3; i++) {
-      const h = i === 0 ? 0.282 : 0.215;
-      let x = c.x + sx * ends[i] - a.x,
-        y = c.y + h * (1 - 0.54 * c.nap) - a.y,
-        z = c.z + sz * ends[i] - a.z;
+      const h = i ? 0.224 - 0.13 * c.nap : headBody.y - c.y;
+      let x = (i ? c.x + sx * ends[i] : headBody.x) - a.x,
+        y = c.y + h - a.y,
+        z = (i ? c.z + sz * ends[i] : headBody.z) - a.z;
       const t = clamp((x * dx + y * dy + z * dz) * scale);
       x -= t * dx;
       y -= t * dy;
       z -= t * dz;
-      const sum = axes[i] + r;
+      const sum = (i ? axes[i] * width(c) : headBody.r) + r;
       const overlap = sum * sum - y * y * 0.72;
       if (overlap <= x * x + z * z) continue;
       const l = Math.hypot(x, z) || 0.0001;
-      const f = Math.sqrt(overlap) - l;
+      let f = Math.sqrt(overlap) - l;
+      let ux = x / l,
+        uz = z / l;
+      // A turning head can cross the axis of a shin while the shoulders
+      // are still outside. Resolve on the shoulder side instead of pulling
+      // the rest of the cat through the leg.
+      const bx = c.x - a.x - t * dx,
+        bz = c.z - a.z - t * dz;
+      if (l < 0.001 || (!i && l < sum * 0.64 && ux * bx + uz * bz < 0)) {
+        const len = Math.hypot(bx, bz);
+        ux = len ? bx / len : 1;
+        uz = len ? bz / len : 0;
+        const side = x * uz - z * ux;
+        f = Math.sqrt(Math.max(0, overlap - side * side)) - x * ux - z * uz;
+      }
       if (f > depth) {
+        if (
+          !openPath(
+            { x: c.x, y: c.y + h, z: c.z },
+            { x: a.x + t * dx, y: a.y + t * dy, z: a.z + t * dz },
+            0.007
+          )
+        )
+          continue;
+        // Blend the actual velocities of the two ends of the contacting
+        // bone. A rotating tibia or a swinging hand can touch an idle cat.
+        const vx = ((a.x - prevA.x) * (1 - t) + (b.x - prevB.x) * t) / dt;
+        const vz = ((a.z - prevA.z) * (1 - t) + (b.z - prevB.z) * t) / dt;
+        const vy = ((a.y - prevA.y) * (1 - t) + (b.y - prevB.y) * t) / dt;
+        approach = clamp((vx + sx * c.speed) * ux + (vz + sz * c.speed) * uz + Math.abs(vy) * 0.212, 0, 6);
+        part = kind;
         depth = f;
-        nx = x / l;
-        nz = z / l;
+        nx = ux;
+        nz = uz;
       }
     }
   }
   if (depth < 0.0006) return;
   const force = Math.min(depth + 0.00015, 0.058);
   move(game, c, nx * force, nz * force, c.lane < 0 ? -1 : 1);
-  const strike = Math.max(0, (nx * sx + nz * sz) * c.speed);
-  if (c.contact <= 0 && strike > 0.7) {
-    c.contact = 0.36;
-    c.speed *= 0.67;
-    c.stumble = Math.max(0.15, c.stumble);
-    o.recoil = 0.91;
-    o.surprise = Math.max(o.surprise, 0.5);
-    if (c === game.player) game.event('brush', { strength: clamp(strike / 4) });
+  if (c.personCD <= 0) {
+    touched(game, c, part, nx, nz, approach);
+    if (c.human) game.event('brush', { strength: clamp(approach / 4), p: c });
   }
 }
+const headA = {},
+  headB = {};
 function pairContact(game, a, b) {
   const y = a.y - b.y;
-  if (Math.abs(y) > 0.319 || Math.abs(a.x - b.x) > 0.652 || Math.abs(a.z - b.z) > 0.652) return;
+  if (Math.abs(y) > 0.319 || Math.abs(a.x - b.x) > 0.974 || Math.abs(a.z - b.z) > 0.974) return;
+  profile(a, 0, headA);
+  profile(b, 0, headB);
   const sx = sin(a.angle),
     sz = cos(a.angle),
     tx = sin(b.angle),
@@ -238,10 +323,10 @@ function pairContact(game, a, b) {
     nz = 0;
   for (let i = 0; i < 3; i++) {
     for (let j = 0; j < 3; j++) {
-      const x = a.x + sx * ends[i] - b.x - tx * ends[j];
-      const z = a.z + sz * ends[i] - b.z - tz * ends[j];
-      const h = y + 0.042 * ((i === 0) - (j === 0));
-      const r = axes[i] + axes[j] + 0.016;
+      const x = (i ? a.x + sx * ends[i] : headA.x) - (j ? b.x + tx * ends[j] : headB.x);
+      const z = (i ? a.z + sz * ends[i] : headA.z) - (j ? b.z + tz * ends[j] : headB.z);
+      const h = (i ? a.y + 0.224 - 0.13 * a.nap : headA.y) - (j ? b.y + 0.224 - 0.13 * b.nap : headB.y);
+      const r = (i ? axes[i] * width(a) : headA.r) + (j ? axes[j] * width(b) : headB.r) + 0.016;
       const extent = r * r - h * h * 0.51;
       if (x * x + z * z >= extent) continue;
       const len = Math.hypot(x, z);
@@ -257,13 +342,16 @@ function pairContact(game, a, b) {
   if (depth < 0.0005) return;
   const sign = a.lane > b.lane ? 1 : -1;
   const need = Math.min(0.069, depth + 0.00001);
-  const share = a === game.player ? 0.64 : 0.5;
+  const share = (a.human === b.human ? 0.5 : a.human ? 0.61 : 0.39) + (width(a) - width(b)) * 0.21;
   const moved = move(game, b, -nx * need * share, -nz * need * share, -sign);
   const rest = need - moved;
   const other = move(game, a, nx * rest, nz * rest, sign);
   if (other < rest - 0.001) move(game, b, -nx * (rest - other), -nz * (rest - other), -sign);
   if (a.contact > 0 || b.contact > 0) return;
-  const closing = (sx * a.speed - tx * b.speed) * nx + (sz * a.speed - tz * b.speed) * nz;
+  const closing =
+    (sx * a.speed - tx * b.speed + b.pushX - a.pushX) * nx +
+    (sz * a.speed - tz * b.speed + b.pushZ - a.pushZ) * nz;
+  catBump(game, a, b, closing, nx, nz);
   if (closing < 0.37) return;
   const j = Math.min(0.63, closing * 0.33);
   a.contact = b.contact = 0.229;
@@ -273,7 +361,7 @@ function pairContact(game, a, b) {
   b.side -= sign * j * 0.46;
   a.lean -= sign * j * 0.29;
   b.lean += sign * j * 0.29;
-  if (a === game.player) game.event('brush', { strength: clamp(closing / 5) });
+  if (a.human || b.human) game.event('brush', { strength: clamp(closing / 5), p: a.human ? a : b });
 }
 
 export function resolveActors(game, dt) {
@@ -283,14 +371,18 @@ export function resolveActors(game, dt) {
       const a = cats[i];
       if (a.finish) continue;
       for (let j = i + 1; j < cats.length; j++) if (!cats[j].finish) pairContact(game, a, cats[j]);
-      personContact(game, a);
+      personContact(game, a, dt);
     }
   }
   for (const c of cats) {
     if (c.finish) continue;
     // Use distance actually travelled, including corners and blocked movement.
+    // Contact correction and recoil can slide an idle cat backwards. Don't
+    // count that as a forward stride or the neck extends into the contact
+    // again, separating the same pair further on every solver pass.
     const s = Math.min(
       0.068,
+      dt * (c.speed + Math.abs(c.side) + 0.025),
       Math.hypot(c.x - c.beforeX - (c.carriedX || 0), c.z - c.beforeZ - (c.carriedZ || 0))
     );
     c.travel = damp(c.travel ?? c.speed, s / dt, 22, dt);

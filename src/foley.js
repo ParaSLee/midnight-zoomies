@@ -98,7 +98,7 @@ export class Foley {
     this.loop(
       'purr',
       play && (rest || game.player.nap > 0.68) ? 0.281 : 0,
-      [0.961, 1.101, 0.924, 1.027][game.skin]
+      [0.961, 1.101, 0.924, 1.027, 0.876, 1.163][game.skin]
     );
     this.loop('rain', id === 0 ? a * 0.626 : 0, 0.904);
     this.loop('cicada', id === 1 ? a * 0.087 : 0, 0.966);

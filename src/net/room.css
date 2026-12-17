@@ -1,0 +1,727 @@
+.sheet.online {
+  width: min(92vw, 32em);
+  font-size: clamp(14px, min(1.26vw, 2.31vh), 19px);
+  padding: 1.95em 2.1em 2.23em;
+  background:
+    radial-gradient(ellipse at 100% 10%, #3b557c54, transparent 61%),
+    linear-gradient(153deg, #282f43, #161926 70%);
+}
+.online .netIntro,
+.online .netWait,
+.netOptions p,
+.netGuide,
+#scanArea p {
+  color: #d6d9e6;
+  line-height: 1.64;
+  margin: 0;
+}
+.online .netIntro .icon {
+  display: inline-block;
+  margin: -0.21em 0.49em 0 0;
+  color: #7de9da;
+}
+.online .solid {
+  font-size: 1em;
+  min-height: 3.05em;
+  margin: 0;
+  padding: 0.77em 1em;
+  gap: 0.43em;
+  white-space: nowrap;
+}
+.netButtons,
+.netReply,
+.netBottom {
+  display: flex;
+  align-items: center;
+  gap: 0.82em;
+  margin-top: 1.3em;
+}
+.netButtons > * {
+  flex: 1 1 auto;
+}
+.netLink {
+  font-size: 0.96em;
+  gap: 0.51em;
+  min-height: 2.58em;
+  margin: 1.19em auto -0.62em;
+  color: #acd7f6;
+}
+.netLink:hover,
+.online a {
+  color: var(--gold);
+}
+.netWelcome {
+  text-align: center;
+  background: radial-gradient(ellipse at top, #5f84b145, transparent 70%), #0c10215e;
+  padding: 1.1em 1.42em;
+  border-radius: 1.13em;
+  margin-top: 1.24em;
+  box-shadow: inset 0 0 0 1px #cedeeb17;
+}
+.netWelcome div {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 0.84em;
+}
+.netWelcome .avatar,
+.netSeat .avatar,
+.netChoose .avatar,
+.netRank .avatar {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 50%;
+}
+.netWelcome .avatar {
+  width: 4.74em;
+  height: 4.74em;
+  background: #423b52;
+  transform: rotate(-8deg);
+  box-shadow:
+    0 0 0 0.193em #8798c3,
+    0 0.4em 0.8em #0806197a;
+}
+.netWelcome .avatar + .avatar {
+  background: #c58565;
+  box-shadow:
+    0 0 0 0.193em #ffcd80,
+    0 0.4em 0.8em #0806197a;
+  margin-left: -0.24em;
+  transform: rotate(8deg);
+}
+.netWelcome b {
+  font-size: 1.37em;
+  color: var(--cream);
+}
+.netWelcome p {
+  line-height: 1.58;
+  color: #ced3df;
+  font-size: 0.963em;
+  margin: 0.59em auto 0;
+  max-width: 21.4em;
+}
+#netError {
+  margin: 0.99em 0 -0.33em;
+  color: #ffb5a8;
+  text-align: center;
+  line-height: 1.58;
+  font-size: 0.96em;
+  overflow-wrap: anywhere;
+}
+.netGuide {
+  padding-left: 1.6em;
+}
+.netGuide li {
+  margin: 0.89em 0;
+}
+.netGuide code {
+  color: #fee1a7;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: auto;
+  white-space: nowrap;
+}
+.online input {
+  width: 100%;
+  min-width: 0;
+  height: 2.92em;
+  padding: 0 0.89em;
+  font:
+    500 max(16px, 0.98em) / 1.4 system-ui,
+    sans-serif;
+  color: white;
+  background: #0b0e1e;
+  appearance: none;
+  border: 1px solid #98a8c34d;
+  border-radius: 0.74em;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: manipulation;
+  outline: none;
+  pointer-events: auto;
+}
+.online input::placeholder {
+  color: #a1a9c2;
+}
+.online input:focus {
+  border-color: var(--gold);
+}
+.net-join input {
+  margin-top: 1.14em;
+}
+.net-join input[inputmode] {
+  font-weight: 800;
+  text-align: center;
+  font-size: 1.4em;
+  letter-spacing: 0.13em;
+}
+.net-join input[inputmode]::placeholder {
+  font-size: 0.76em;
+  letter-spacing: 0.07em;
+}
+.netReply .solid,
+.netCode .solid {
+  width: auto;
+}
+.netCode {
+  margin-top: 1.09em;
+}
+.netCode > button {
+  margin: auto;
+}
+.netCode > div {
+  display: flex;
+  gap: 0.67em;
+  margin-top: 0.97em;
+  align-items: center;
+}
+#netQr {
+  display: block;
+  background: white;
+  width: min(29vh, 68vw);
+  height: min(29vh, 68vw);
+  image-rendering: pixelated;
+  border-radius: 0.5em;
+}
+.netShort #netQr {
+  width: min(26vh, 58vw);
+  height: min(26vh, 58vw);
+}
+.sheet.net-qr {
+  width: auto;
+  padding: 1.2em;
+}
+.net-qr #netQr {
+  width: min(78vh, 80vw);
+  height: min(78vh, 80vw);
+}
+.net-qr .netLink {
+  margin: 0.32em auto -0.75em;
+}
+#scanArea {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 1.17em 0.5em 0.4em;
+  gap: 0.57em;
+}
+#netCamera {
+  background: black;
+  width: min(36vh, 69vw);
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 1em;
+}
+#scanArea .netLink {
+  margin: 0;
+}
+.online .netWait {
+  color: #ffe094;
+  font-size: 0.98em;
+  text-align: center;
+  margin: 1.25em 0 -0.28em;
+}
+.netMeter {
+  overflow: hidden;
+  height: 0.32em;
+  border-radius: 1em;
+  margin: 1.6em 0 0.2em;
+  background: #111423;
+}
+.netMeter::before {
+  display: block;
+  content: '';
+  width: 43%;
+  height: 100%;
+  border-radius: inherit;
+  background: #ffce44;
+  animation: netBusy 0.84s ease-in-out alternate infinite;
+}
+@keyframes netBusy {
+  from {
+    transform: translateX(-15%);
+  }
+  to {
+    transform: translateX(148%);
+  }
+}
+.sheet.net-lobby {
+  width: min(92vw, 46em);
+}
+.netSeats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.54em;
+}
+.netSeat {
+  display: flex;
+  align-items: center;
+  gap: 0.77em;
+  padding: 0.72em 0.74em;
+  min-height: 5em;
+  background: #0e1122a8;
+  border-radius: 0.87em;
+  box-shadow: inset 0 0 0 1px #fff1;
+}
+.netSeat .avatar {
+  width: 3.38em;
+  height: 3.38em;
+  box-shadow: 0 0 0 0.128em var(--coat);
+  background: #3d465f;
+}
+.netSeat small,
+.netMap small,
+.netRank small {
+  display: block;
+  margin-top: 0.25em;
+  color: #b5bdd2;
+  font-weight: 600;
+}
+.netSeat b,
+.netRoomID b {
+  color: var(--cream);
+  font-weight: 900;
+}
+.netSeat.vacant {
+  justify-content: center;
+  opacity: 0.63;
+  color: #96a1bc;
+}
+.netSeat .icon-paw {
+  width: 1.74em;
+  height: 1.74em;
+}
+.netColumns {
+  display: grid;
+  grid-template-columns: 1fr 1.09fr;
+  align-items: stretch;
+  gap: 1.74em;
+  padding: 1.22em 0;
+  border-bottom: 1px solid #e0ecff21;
+}
+.netWardrobe,
+.netOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 1.08em;
+  justify-content: center;
+}
+.netChoose {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.52em;
+  margin-top: 0.25em;
+}
+.netChoose button {
+  position: relative;
+  aspect-ratio: 1;
+  min-width: 0;
+  background: #39445c;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0.085em #8996b3;
+}
+.netChoose button:not(:disabled):hover {
+  background: #646e81;
+}
+.netChoose button[aria-pressed='true'] {
+  background: #886432;
+  box-shadow: 0 0 0 0.15em var(--gold);
+}
+.netChoose .icon-check {
+  position: absolute;
+  bottom: -0.13em;
+  right: -0.18em;
+  padding: 0.13em;
+  color: #19131d;
+  background: var(--gold);
+  border-radius: 50%;
+  width: 1.07em;
+  height: 1.07em;
+}
+.netBreed {
+  color: #c7cadd;
+  font-size: 0.937em;
+}
+.netBreed b {
+  font-weight: 850;
+  color: var(--gold);
+  font-size: 1.29em;
+  margin-right: 0.29em;
+}
+.netRoomID,
+.netMap {
+  display: flex;
+  align-items: center;
+  gap: 0.86em;
+  border-radius: 0.82em;
+  overflow: hidden;
+  position: relative;
+}
+.netRoomID {
+  justify-content: space-between;
+  background: #0f1321;
+  padding: 0.76em 0.9em;
+}
+.netRoomID b {
+  display: block;
+  font:
+    900 1.42em/1.26 'Avenir Next',
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.051em;
+}
+.netRoomID small {
+  font-size: 0.767em;
+  color: #a2b2cf;
+}
+.netRoomID .netLink {
+  margin: 0;
+  color: #ffd363;
+}
+.netOptions .switches {
+  width: 100%;
+}
+.netOptions .switch {
+  flex: 1 1 0;
+  padding: 0.59em 0.2em;
+  font-size: 1em;
+}
+.netOptions p {
+  font-size: 0.917em;
+}
+.netMap {
+  min-height: 5.48em;
+  padding: 0.89em 1em;
+  isolation: isolate;
+  justify-content: space-between;
+  box-shadow: inset 0 0 0 1px #e2e6f323;
+}
+.netMap::before,
+.netMap .photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+}
+.netMap::before {
+  content: '';
+  background: linear-gradient(91deg, #0c0d17da, #0b0e1a61 66%, #0b0f1e9e);
+  z-index: -1;
+}
+.netMap b {
+  font-size: 1.22em;
+  font-weight: 900;
+}
+.netMap small {
+  color: #f0ebdb;
+}
+.netMap button {
+  display: flex;
+  gap: 0.16em;
+  min-height: 2.7em;
+  text-shadow: 0 0.15em 0.41em #070612;
+}
+.netMap button::after {
+  position: absolute;
+  content: '';
+  inset: 0;
+}
+.netMap button .icon {
+  width: 0.98em;
+}
+.netBottom {
+  justify-content: space-between;
+}
+.netBottom .solid {
+  width: 49.5%;
+}
+.netBottom .netLink,
+.netBottom .netWait {
+  margin: 0;
+}
+.netBottom .netLink {
+  color: #bdc4da;
+}
+.netBottom .netLink:hover {
+  color: white;
+}
+.netRanks {
+  margin-top: 1em;
+  display: grid;
+  gap: 0.57em;
+}
+.netRank {
+  display: flex;
+  gap: 1em;
+  align-items: center;
+  background: #0e1222;
+  padding: 0.65em 1em;
+  border-radius: 0.91em;
+}
+.netRank b {
+  font-weight: 800;
+}
+.netRank strong {
+  font:
+    italic 900 1.6em/1 system-ui,
+    sans-serif;
+}
+.netRank .avatar {
+  background: #313b50;
+  width: 3.3em;
+  height: 3.3em;
+}
+.netRank time {
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+  text-align: right;
+}
+.netRank.mine {
+  background: #44352c;
+  box-shadow: inset 0 0 0 0.105em #ffcb61;
+}
+.netRank.mine b,
+.netRank.mine strong {
+  color: #ffdf96;
+}
+#onlineStatus {
+  position: absolute;
+  top: max(16.3%, calc(var(--pt) + 4.72em));
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: clamp(12px, 1.98vh, 18px);
+  line-height: 1.4;
+  color: #fff2ce;
+  background: #172031ed;
+  box-shadow: 0 0.21em 0.84em #0c0f2333;
+  padding: 0.5em 1.04em;
+  border-radius: 1.6em;
+  max-width: 88%;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (max-width: 665px) {
+  .sheet.online {
+    padding: 1.57em 1.41em 1.76em;
+  }
+  .sheet.online h2 {
+    font-size: 1.79em;
+  }
+  .online .solid {
+    padding: 0.62em 0.73em;
+  }
+  .netColumns {
+    grid-template-columns: 1fr;
+    gap: 1.14em;
+  }
+  .netSeat {
+    flex-direction: column;
+    gap: 0.52em;
+    text-align: center;
+    padding: 0.83em 0.1em 0.58em;
+  }
+  .netSeat small {
+    font-size: 0.78em;
+  }
+  .netSeat .avatar {
+    width: 3.09em;
+    height: 3.09em;
+  }
+  .netWardrobe,
+  .netOptions {
+    gap: 0.81em;
+  }
+  .netOptions {
+    padding-top: 0.91em;
+    border-top: 1px solid #ebefff1f;
+  }
+  .netMap {
+    min-height: 4.5em;
+  }
+  .netRoomID {
+    padding: 0.61em 0.82em;
+  }
+  .netRoomID small {
+    margin-right: 0.67em;
+  }
+  .netRoomID b {
+    display: inline;
+    vertical-align: middle;
+    font-size: 1.23em;
+  }
+  .netRank {
+    padding: 0.63em 0.69em;
+    gap: 0.68em;
+  }
+  .netWelcome {
+    padding: 0.94em 1em;
+  }
+  .netCode > div {
+    gap: 0.44em;
+  }
+}
+@media (max-height: 485px) and (min-width: 620px) {
+  .sheet.online {
+    padding: 1.28em 1.62em 1.47em;
+  }
+  .sheet.online h2 {
+    font-size: 1.67em;
+  }
+  .online .eyebrow {
+    display: none;
+  }
+  .netSeat {
+    padding: 0.55em 0.61em;
+    min-height: 3.7em;
+  }
+  .netSeat .avatar {
+    width: 2.75em;
+    height: 2.75em;
+  }
+  .netColumns {
+    padding: 0.89em 0;
+    gap: 1.36em;
+  }
+  .netWardrobe,
+  .netOptions {
+    gap: 0.77em;
+  }
+  .netMap {
+    min-height: 4.35em;
+  }
+  .netBottom {
+    margin-top: 0.78em;
+  }
+  .online.net-invite,
+  .online.net-answer,
+  .online.net-share {
+    width: min(90vw, 42em);
+    padding-left: 18.8em;
+  }
+  .netCode > button {
+    position: absolute;
+    left: 1.27em;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  #netQr {
+    width: min(58vh, 16.3em);
+    height: min(58vh, 16.3em);
+  }
+  .net-qr #netQr {
+    width: 77vh;
+    height: 77vh;
+  }
+  .online .close {
+    top: 0.87em;
+    right: 0.87em;
+  }
+}
+
+.net-share .netLink {
+  margin: 0.42em auto 0.48em;
+}
+@media (max-width: 610px) {
+  .free #onlineStatus {
+    left: var(--pl);
+    transform: none;
+    top: calc(var(--pt) + 7.5em);
+    font-size: clamp(11px, 3.05vw, 13px);
+    max-width: 47vw;
+    white-space: normal;
+    z-index: 1;
+  }
+}
+.netChoose button.joining {
+  background: #586982;
+  box-shadow: 0 0 0 0.17em #90f3ea;
+  transform: scale(0.89);
+}
+.netChoose[aria-busy='true'] button {
+  cursor: wait;
+}
+
+@media (max-height: 530px) and (min-aspect-ratio: 13/10) {
+  .sheet.net-result {
+    width: min(92vw, 47em);
+    padding: 1.36em 1.57em 1.51em;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 0.9em;
+  }
+  .net-result .eyebrow {
+    display: none;
+  }
+  .net-result h2 {
+    font-size: 1.64em;
+    margin: 0;
+  }
+  .net-result .netIntro {
+    justify-self: end;
+    font-size: 0.91em;
+  }
+  .netRanks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.68em;
+    margin: 0;
+    grid-column: 1/-1;
+  }
+  .netRank {
+    padding: 0.73em;
+    gap: 0.68em;
+  }
+  .net-result .netButtons,
+  .net-result .netWait {
+    margin: 0;
+  }
+  .net-result .netButtons:nth-last-child(2) {
+    grid-column: 1/-1;
+  }
+  .net-result .netWait {
+    justify-self: end;
+  }
+}
+@media (max-height: 419px) and (min-aspect-ratio: 13/10) and (max-width: 676px) {
+  .sheet.net-result {
+    padding: 1.1em;
+    font-size: 12px;
+  }
+  .net-result .netRank {
+    gap: 0.56em;
+  }
+  .net-result .netRank .avatar {
+    height: 2.89em;
+    width: 2.89em;
+  }
+}
+
+.runnerTag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font:
+    750 clamp(10px, 1.56vh, 14px) / 1.45 'PingFang SC',
+    'Microsoft YaHei',
+    system-ui,
+    sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  color: #fff9ec;
+  background: rgba(17, 17, 30, 0.72);
+  box-shadow: 0 1px 3px #12081838;
+  padding: 0.09em 0.6em 0.12em 0.48em;
+  border-radius: 1.1em;
+}
+.runnerTag::before {
+  content: '';
+  display: inline-block;
+  margin-right: 0.34em;
+  background: var(--coat);
+  border-radius: 100%;
+  width: 0.62em;
+  height: 0.62em;
+  vertical-align: 0.06em;
+}

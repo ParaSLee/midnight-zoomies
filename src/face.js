@@ -33,6 +33,7 @@ void main(){
 const fragment = `
 uniform float mood;
 uniform float lightLevel;
+uniform float darkWhiskers;
 varying vec2 band;
 varying float strength;
 void main(){
@@ -40,7 +41,7 @@ void main(){
   float alpha=coverage*min(1.,2.14*band.y)*strength;
   if(alpha<.022)discard;
   vec3 color=mix(vec3(.75,.779,.819),vec3(.99,.936,.843),clamp(.24+.7*mood+.16*lightLevel,0.,1.));
-  gl_FragColor=vec4(color,alpha);
+  gl_FragColor=vec4(mix(color,vec3(.132,.114,.119),darkWhiskers),alpha);
 }`;
 
 // Raycast the muzzle in bind space once. The lip pad is strongly convex,
@@ -141,7 +142,11 @@ export function buildHead(cat) {
     type: 'ACTOR',
     transparent: true,
     side: T.DoubleSide,
-    uniforms: { pixelSize: { value: 0.001 }, sweep: (cat.sweep = { value: 0 }) },
+    uniforms: {
+      darkWhiskers: { value: cat.id === 4 ? 0.916 : 0 },
+      pixelSize: { value: 0.001 },
+      sweep: (cat.sweep = { value: 0 }),
+    },
   });
   mat.forceSinglePass = true;
   const hairs = mesh(groupHead, geometry, mat);

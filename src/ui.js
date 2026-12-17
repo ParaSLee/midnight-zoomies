@@ -1,5 +1,7 @@
 import { icon, logo, face, photo } from './art.js';
 import { coats } from './coats.js';
+import { canMeet, offering } from './social.js';
+import { aimPaw, openPath } from './impact.js';
 import { taskList, difficulty, resident } from './game.js';
 import { clamp, mod, timeText, dist, PI } from './math.js';
 import {
@@ -51,7 +53,10 @@ export class UI {
           <div class="modes">
             <button type="button" class="mapSelect" data-cmd="maps" id="selectMap" aria-label="选择地图"></button>
             ${action('race', 'flag', '开始竞速', true)}
-            ${action('free', 'compass', '自由探索')}
+            <div class="sideModes">
+              ${action('free', 'compass', '自由探索', false, false)}
+              ${action('net', 'group', '好友联机', false, false)}
+            </div>
           </div>
         </div>
         <div class="skinStrip" role="group" aria-label="选择猫咪">
@@ -174,7 +179,8 @@ export class UI {
       </div>
       <div class="tips">
         <div>${icon('fish')}<span>小鱼干补充体力。${this.touch ? '竞速时向上推摇杆也能冲刺，自由探索时把摇杆推过外圈即可加速。' : '竞速时按住 W 也可冲刺，按 S 减速。'}</span></div>
-        <div>${icon('claw')}<span>挥爪能拍落小物件，也能向其他猫抢位。</span></div>
+        <div>${icon('claw')}<span>贴近同伴的正面或侧面挥爪。它可能回拍！面对面同时伸爪，试试击掌。也可以拍落桌上的物件。</span></div>
+        <div>${icon('chat')}<span>对附近的猫喵叫，听它们接着喊「老吴」。隔墙听不见。</span></div>
         <div>${icon('sleep')}<span>在${room(bed.x, bed.z)}跳上床，或在床边喵叫来吵醒${resident()}。冲线后按住装睡。</span></div>
       </div>
       <button class="solid primary" data-cmd="${back}">知道了</button>`,
@@ -264,17 +270,28 @@ export class UI {
       <div class="pauseMeta">${icon('clock')}${timeText(game.elapsed)}<i></i>${game.mode === 'race' ? game.lap + ' / ' + game.laps + ' 圈 · ' + difficulty[game.level].title : game.room}</div>
       <div class="pauseBtns">
         ${action('resume', 'play', '继续游戏', true, false)}
-        ${this.lite ? '' : action('photo', 'camera', '拍照模式', false, false)}
-        ${action('restart', 'restart', game.mode === 'race' ? '重新比赛' : '重新探索', false, false)}
-        ${action('home', 'home', '返回主页', false, false)}
+        ${
+          game.multiplayer
+            ? (game.player.i === 0 ? action('net-room', 'group', '全员回到大厅', false, false) : '') +
+              action('net-leave', 'home', game.player.i ? '离开房间' : '解散房间', false, false)
+            : (this.lite ? '' : action('photo', 'camera', '拍照模式', false, false)) +
+              action('restart', 'restart', game.mode === 'race' ? '重新比赛' : '重新探索', false, false) +
+              action('home', 'home', '返回主页', false, false)
+        }
       </div>
       <div class="otherBtns">
         <button data-cmd="help">${icon('help')}玩法说明</button>
         <button data-cmd="settings">${icon('gear')}游戏设置</button>
         ${document.documentElement.requestFullscreen ? '<button data-cmd="full">' + icon(document.fullscreenElement ? 'exitfull' : 'full') + (document.fullscreenElement ? '退出全屏' : '全屏') + '</button>' : ''}
       </div>`,
-      '暂停一下',
-      game.mode === 'race' ? 'MIDNIGHT RACE' : 'FREE ROAM',
+      game.multiplayer ? (game.player.i ? '联机菜单' : '全员已暂停') : '暂停一下',
+      game.multiplayer
+        ? game.player.i
+          ? '访客 · 打开菜单时游戏继续'
+          : '房主 · 仅你可以暂停对局'
+        : game.mode === 'race'
+          ? 'MIDNIGHT RACE'
+          : 'FREE ROAM',
       'resume'
     );
   }
@@ -326,6 +343,7 @@ export class UI {
     this.time = 0;
     this.mapLast = -1;
     this.chips = {};
+    this.voices = new Map();
     this.taskClosed = false;
     this.lastTasks = '';
     this.bannerEnd = 0;
@@ -349,6 +367,7 @@ export class UI {
           : `<div id="tasks"></div>`
       }
       <div id="map"><canvas width="340" height="340"></canvas><div id="where"></div></div>
+      ${game.multiplayer ? '<div id="onlineStatus" role="status" hidden></div>' : ''}
       <div id="hints"></div><div id="challenge" hidden></div>
       <div id="caption" hidden></div>
       <div id="count" hidden></div><div id="alerts"></div>
@@ -357,6 +376,18 @@ export class UI {
     `;
     this.cache = {};
     this.root.querySelectorAll('#hud [id]').forEach((e) => (this.cache[e.id] = e));
+    this.tags = [];
+    if (game.multiplayer)
+      for (const q of game.runners) {
+        if (q === game.player) continue;
+        const el = document.createElement('div');
+        el.hidden = true;
+        el.className = 'runnerTag';
+        el.textContent = coats[q.id].name;
+        el.style.setProperty('--coat', coats[q.id].ink);
+        this.cache.floating.append(el);
+        this.tags.push({ el, cat: q, check: 0, clear: false });
+      }
     this.map = this.cache.map.querySelector('canvas').getContext('2d');
     this.makeMap(race);
     if (!race) this.tasks(game);
@@ -394,6 +425,7 @@ export class UI {
     const k = n + '-' + game.tasks.smash + '-' + this.taskClosed;
     if (this.lastTasks === k && !force) return;
     this.lastTasks = k;
+    this.taskBox = null;
     this.cache.tasks.innerHTML =
       `<button data-cmd="tasks" aria-expanded="${!this.taskClosed}">${icon('list')}捣蛋清单 <b>${n}/4</b>${icon(this.taskClosed ? 'next' : 'prev')}</button>` +
       (this.taskClosed
@@ -482,7 +514,7 @@ export class UI {
       c.lineCap = 'round';
       c.stroke();
     }
-    for (let q of game.cats.slice(1)) dot(q, coats[q.id].ink, 0.584);
+    for (let q of game.cats) if (q !== game.player) dot(q, coats[q.id].ink, 0.584);
     const p = game.player;
     c.translate(p.x, p.z);
     c.rotate(-p.angle);
@@ -505,14 +537,15 @@ export class UI {
   toast(text, ic = 'paw', flavor = '', life = 1.55) {
     const q = document.createElement('div');
     q.className = 'toast ' + flavor;
-    q.innerHTML = icon(ic) + '<span>' + text + '</span>';
+    q.innerHTML = icon(ic) + '<span></span>';
+    q.lastChild.textContent = text;
     this.cache.alerts.append(q);
     this.toasts.push({ q, lifetime: life });
     if (this.toasts.length > 3) this.toasts.shift().q.remove();
   }
   banner(text, life = 1.5, kind = '') {
     const el = this.cache.caption;
-    el.innerHTML = text;
+    el.textContent = text;
     el.hidden = false;
     el.className = kind;
     this.bannerEnd = this.time + life;
@@ -520,15 +553,216 @@ export class UI {
   float(e) {
     const el = document.createElement('div');
     el.className = 'floatnum';
-    el.innerHTML = (e.what ? '<span>' + e.what + '</span>' : '') + '+' + e.points;
+    if (e.what) {
+      const name = document.createElement('span');
+      name.textContent = e.what;
+      el.append(name);
+    }
+    el.append('+' + e.points);
     this.cache.floating.append(el);
     // Keep the three latest rewards readable, including simultaneous jumps and pickups.
     this.particles.push({ el, left: 0.85, p: e.p, offset: 0 });
     if (this.particles.length > 3) this.particles.shift().el.remove();
   }
+  say(cat, text, seconds = 0.77, tone = '') {
+    if (!cat || !this.cache.floating || !this.voices) return;
+    const id = cat.i;
+    let bubble = this.voices.get(id);
+    if (!bubble) {
+      const el = document.createElement('div');
+      el.hidden = true;
+      this.cache.floating.append(el);
+      bubble = { el };
+      this.voices.set(id, bubble);
+    }
+    bubble.el.className = 'catLine ' + tone;
+    bubble.el.textContent = text;
+    bubble.characters = text.length;
+    bubble.el.style.setProperty('--coat', coats[cat.id].ink);
+    bubble.expires = this.time + seconds;
+    bubble.start = this.time;
+  }
+  trackSpeech(game, view) {
+    const lines = [];
+    const width = innerWidth,
+      height = innerHeight;
+    const font = height <= 468 ? 11 : clamp(Math.min(height * 0.0197, width * 0.0326), 12, 19);
+    const player = view.lite ? view.speechPoint(game.player) : null;
+    const playerPad = view.lite ? Math.min(33, ((view.scale * height) / view.height) * 0.244) : 0;
+    const gap = font * 2.43;
+    // Query the occupied area only after task/viewport changes.
+    if (this.cache.tasks && (this.taskBox?.width !== width || this.taskBox?.height !== height)) {
+      this.taskBox = { width, height, rect: this.cache.tasks.getBoundingClientRect() };
+    }
+    const tasks = this.cache.tasks && this.taskBox?.rect;
+    for (const [i, voice] of this.voices) {
+      const cat = game.cats[i],
+        el = voice.el;
+      const left = voice.expires - this.time;
+      if (!cat || left <= 0 || game.phase !== 'playing') {
+        el.remove();
+        this.voices.delete(i);
+        continue;
+      }
+      const pos = view.speechPoint(cat);
+      const cutoff = Math.min(height * 0.205, 67);
+      el.hidden =
+        !pos.visible ||
+        pos.y < cutoff ||
+        pos.x < 8 ||
+        pos.x > width - 8 ||
+        (!view.lite && !view.cats[cat.id]?.root.visible);
+      if (el.hidden) continue;
+      const half = font * (voice.characters * 0.536 + 1.01) + 4;
+      let x = clamp(pos.x, half, width - half);
+      let y = pos.y - 4;
+      for (let row = 0; row <= lines.length + 1; row++) {
+        if (
+          player &&
+          cat !== game.player &&
+          Math.abs(x - player.x) < half + playerPad &&
+          y > player.y &&
+          y < player.y + playerPad * 3.86 + gap
+        )
+          y = player.y - 2;
+        if (tasks && x + half > tasks.left - 7 && y > tasks.top - 4 && y < tasks.bottom + gap + 4) {
+          const edge = tasks.left - half - 7;
+          if (edge > half && pos.x - edge < Math.max(89, half * 1.8)) x = edge;
+          else y = tasks.bottom + gap + 4;
+        }
+        const other = lines.find((q) => Math.abs(x - q.x) < half + q.half && Math.abs(y - q.y) < gap);
+        if (!other) break;
+        const shift = other.half + half + 3;
+        const side = other.x + (x < other.x ? -shift : shift);
+        if (side >= half && side <= width - half && Math.abs(side - pos.x) < half * 1.15) x = side;
+        else y = other.y - gap - 1;
+      }
+      if (y < cutoff) {
+        el.hidden = true;
+        continue;
+      }
+      lines.push({ x, y, half });
+      const life = this.time - voice.start;
+      const size = this.settings.shake
+        ? 1 - 0.28 * (1 - clamp(life * 12)) + 0.061 * Math.sin(clamp(life * 6.1) * Math.PI)
+        : 1;
+      el.style.transform =
+        'translate3d(' +
+        Math.round(x) +
+        'px,' +
+        Math.round(y) +
+        'px,0) translate(-50%,-100%) scale(' +
+        size +
+        ')';
+      el.style.opacity = clamp(left * 7.1);
+    }
+    // Only friends get names. Let speech, obstacles and the HUD take
+    // precedence, particularly when all four cats are at the start.
+    for (const tag of this.tags) {
+      const { cat, el } = tag;
+      const p = game.player;
+      const range = dist(p, cat);
+      const hide =
+        !this.settings.tips ||
+        game.phase !== 'playing' ||
+        this.voices.has(cat.i) ||
+        range > 5.2 ||
+        cat.finish ||
+        (!view.lite && !view.cats[cat.id]?.root.visible);
+      if (hide) {
+        el.hidden = true;
+        continue;
+      }
+      if (tag.check <= this.time) {
+        const from = { x: p.x, y: p.y + 0.409, z: p.z };
+        const to = { x: cat.x, y: cat.y + 0.409, z: cat.z };
+        tag.clear = openPath(from, to, 0.009, game.opaque);
+        tag.check = this.time + 0.11;
+      }
+      const { visible, x, y } = view.speechPoint(cat);
+      const half = Math.min(27, Math.max(21, width * 0.048));
+      const margin = height < 460 ? 58 : 84;
+      if (
+        !visible ||
+        !tag.clear ||
+        y < margin ||
+        x < half ||
+        x > width - half ||
+        (tasks && x + half > tasks.left - 3 && y > tasks.top - 6 && y < tasks.bottom + 21) ||
+        (player &&
+          Math.abs(x - player.x) < half + playerPad &&
+          y > player.y &&
+          y < player.y + playerPad * 3.86 + gap) ||
+        lines.some((q) => Math.abs(x - q.x) < half + q.half && Math.abs(y - q.y) < gap)
+      ) {
+        el.hidden = true;
+        continue;
+      }
+      lines.push({ x, y, half });
+      el.hidden = false;
+      el.style.transform =
+        'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0) translate(-50%,-100%)';
+      el.style.opacity = clamp((5.2 - range) * 0.73) * 0.932;
+    }
+  }
   event(e, game) {
     const c = this.cache;
     if (!c || game.mode === 'menu' || game.replay) return;
+    const near = e.p && dist(e.p, game.player) < 4.6;
+    if (near) {
+      switch (e.type) {
+        case 'chorus':
+          this.say(e.p, '老吴？', 0.691, 'gold');
+          break;
+        case 'answer':
+          this.say(
+            e.p,
+            ['老——吴！', '嗷——呜！', '老吴！！', '谁叫老吴？', '老——吴…', '老吴！'][e.skin],
+            0.636
+          );
+          break;
+        case 'huff':
+          this.say(e.p, '哈！', 0.329, 'snap');
+          break;
+        case 'chew':
+          this.say(e.p, e.skin === 4 ? '嚼嚼嚼…' : '内个内个内个', 0.741);
+          break;
+        case 'clap':
+          this.say(e.p, '击个掌？', 0.981, 'gold');
+          this.say(game.cats[e.other], '成交！', 0.981);
+          break;
+        case 'slap':
+          this.say(
+            e.p,
+            e.counter ? '好快的爪！' : ['等会儿？', '我没动啊！', '你等着', '谁？', '……', '你完了'][e.skin],
+            0.817,
+            'snap'
+          );
+          if (e.counter) this.say(game.cats[e.attacker], '还你的！', 0.728, 'gold');
+          break;
+        case 'spring':
+          this.say(e.p, '起飞！', 0.63, 'snap');
+          break;
+        case 'groom':
+          this.say(e.p, '先洗个脸', 0.712);
+          break;
+        case 'touch':
+          this.say(
+            e.p,
+            {
+              rub: '呼噜…',
+              caught: '放爪！',
+              perch: '人肉床垫',
+              foot: '谁踩我尾巴？',
+              hand: '你干嘛！',
+              body: '借过！',
+            }[e.kind],
+            0.915,
+            e.soft ? '' : 'snap'
+          );
+          break;
+      }
+    }
     switch (e.type) {
       case 'count': {
         c.count.hidden = false;
@@ -609,7 +843,20 @@ export class UI {
     if (!race && playing) {
       const danger = owner.mode === 'chase' && dist(owner, p) < 4;
       c.hints.classList.toggle('lookUp', danger && !tb);
-      if (danger)
+      const friend =
+        this.settings.tips &&
+        !p.swipe &&
+        !danger &&
+        game.cats.find(
+          (q) => q !== p && (offering(q) || q.human) && canMeet(p, q) && aimPaw(game, p)?.target === q.i
+        );
+      if (friend)
+        text =
+          '<div class="callout now">' +
+          (tb ? icon('claw') : '<kbd>E</kbd>') +
+          (friend.human ? ' 同时挥爪击掌！' : ' 伸爪击掌！') +
+          '</div>';
+      else if (danger)
         text = '<div class="callout warning">' + (tb ? '按住装睡' : '按住 <kbd>C</kbd> 装睡') + '</div>';
       else if (this.settings.tips && owner.mode === 'asleep' && dist(owner, p) < 2.37)
         text =
@@ -624,7 +871,21 @@ export class UI {
           (tb ? icon('claw') : '<kbd>E</kbd>') +
           (game.tv ? (mapId === 3 ? ' 关投影' : ' 关电视') : ' 拍遥控器') +
           '</div>';
-      else if (this.settings.tips && !text && game.elapsed < 4.1)
+      else if (
+        this.settings.tips &&
+        !text &&
+        game.elapsed < 6.4 &&
+        p.speed < 0.36 &&
+        !this.voices.size &&
+        game.cats.some((q) => q !== p && dist(p, q) < 1.86)
+      )
+        text =
+          '<div class="callout">' +
+          (tb ? icon('claw') : '<kbd>E</kbd>') +
+          ' 拍猫　' +
+          (tb ? icon('chat') : '<kbd>F</kbd>') +
+          ' 叫阵</div>';
+      else if (this.settings.tips && !text && game.elapsed < 4.1 && !this.voices.size)
         text =
           '<div class="callout">' + (tb ? '左手移动 · 右手转视角' : '按住鼠标拖动视角 · Q 回正') + '</div>';
     }
@@ -651,7 +912,7 @@ export class UI {
     }
   }
   update(game, view, dt) {
-    if (game.paused || game.mode === 'menu' || game.phase === 'result' || !this.cache) return;
+    if ((game.paused && dt > 0) || game.mode === 'menu' || game.phase === 'result' || !this.cache) return;
     this.time += dt;
     const c = this.cache,
       p = game.player;
@@ -675,7 +936,7 @@ export class UI {
       c.combo.style.transform = 'skew(-9deg) scale(' + (1 + game.comboFlash * 0.41) + ')';
     }
     if (race) {
-      set('timer', timeText(game.elapsed));
+      set('timer', timeText(p.finish || game.elapsed));
       set('nlap', game.lap);
       set('rank', game.rank);
       c.progress.style.width = clamp((p.s / (game.laps * trackLength)) * 100, 0, 100) + '%';
@@ -686,6 +947,7 @@ export class UI {
       this.minimap(game);
       this.mapLast = this.time;
     }
+    if (this.voices?.size || this.tags?.length) this.trackSpeech(game, view);
     if (this.time > this.bannerEnd) c.caption.hidden = true;
     if (!this.touch) c.controls.hidden = inspecting || !this.settings.tips;
     for (let i = this.particles.length - 1; i >= 0; i--) {

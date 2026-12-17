@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import sharp from 'sharp';
 import { bundle, root } from '../build.mjs';
+import { coats } from '../../src/coats.js';
 import { maps } from '../../src/level.js';
-import { cats, person, reaching, items, kinds, itemSpan } from '../../src/tiles.js';
+import { cats, expressions, person, reaching, items, kinds, itemSpan } from '../../src/tiles.js';
 const html = await bundle(true);
 const save = async (name, data) => {
   await writeFile(path.join(root, 'src/assets', name + '.webp'), data);
@@ -155,7 +156,7 @@ try {
           const { x, z } = opts;
           let root;
           if (model === 'cat') {
-            const c = view.cats[Math.floor(id / 28)];
+            const c = view.cats[extra.skin ?? Math.floor(id / 28)];
             c.show(true);
             c.place(x, 0, z, 0, 0);
             c.detail(5);
@@ -215,13 +216,13 @@ try {
       );
       if (!data) return;
       cells.push({
-        left: (id % cols) * w,
+        left: (spec.x || 0) + (id % cols) * w,
         top: y + Math.floor(id / cols) * h,
         input: await sharp(png(data)).resize(w, h).png().toBuffer(),
       });
       return true;
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < coats.length; i++) {
       for (let j = 0; j < 28; j++) {
         const pose =
           j < 12
@@ -242,6 +243,21 @@ try {
                 ][j - 18];
         await tile(cats, i * 28 + j, 'cat', pose);
       }
+      const paw = (side) => ({
+        swipe: 0.37,
+        aim: { leg: side > 0 ? 1 : 0, side, x: side * 0.193, y: 0.25, z: -0.337 },
+      });
+      const faces = [
+        paw(-1),
+        paw(1),
+        { action: { flinch: 1, pin: 0.75, twist: 0.291, arch: 0.67 }, stumble: 0.91 },
+        { action: { stamp: 1, arch: 1, pin: 0.88 } },
+        { action: { groom: 1, age: 0.5, blink: 0.47 } },
+        { action: { pin: 1, arch: 1 }, speak: 1, up: 0.25 },
+        { action: { pin: 1, arch: 1, twist: 0.34 } },
+      ];
+      for (const [j, pose] of faces.entries())
+        await tile(expressions, i * expressions.cols + j, 'cat', { ...pose, skin: i });
     }
     for (let id = 0; id < 24; id++) {
       const pose =
@@ -285,10 +301,10 @@ try {
       kinds.filter((n) => !allProps.includes(n)),
       []
     );
-    assert.equal(cells.length, 28 * 4 + 24 + 8 + 16);
+    assert.equal(cells.length, (28 + expressions.cols) * coats.length + 24 + 8 + 16);
     const atlas = await sharp({
       create: {
-        width: 1344,
+        width: cats.w * cats.cols,
         height: reaching.y + reaching.h,
         channels: 4,
         background: { r: 0, g: 0, b: 0, alpha: 0 },

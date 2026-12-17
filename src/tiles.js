@@ -1,5 +1,7 @@
 // Pixel rectangles in the fallback atlas and their physical size in metres.
-export const cats = { y: 0, w: 96, h: 144, cols: 14, span: 0.8, offset: 0.122 };
+export const cats = { y: 0, w: 96, h: 144, cols: 21, span: 0.8, offset: 0.122 };
+// Seven expressions for each of six coats fit beside the human poses.
+export const expressions = { ...cats, x: 1344, y: 1152, cols: 7 };
 export const person = { y: 1152, w: 168, h: 228, cols: 8, span: 1.68, offset: 0 };
 // One row at the foot of the 2048-pixel atlas, four poses per arm.
 export const reaching = { y: 1920, w: 168, h: 128, cols: 8, span: 1.68, offset: 0.136 };

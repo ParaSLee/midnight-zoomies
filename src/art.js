@@ -2,15 +2,22 @@ import portrait0 from './assets/portrait0.webp';
 import portrait1 from './assets/portrait1.webp';
 import portrait2 from './assets/portrait2.webp';
 import portrait3 from './assets/portrait3.webp';
+import portrait4 from './assets/portrait4.webp';
+import portrait5 from './assets/portrait5.webp';
 import map0 from './assets/map0.webp';
 import map1 from './assets/map1.webp';
 import map2 from './assets/map2.webp';
 import map3 from './assets/map3.webp';
 
-const portraits = [portrait0, portrait1, portrait2, portrait3];
+const portraits = [portrait0, portrait1, portrait2, portrait3, portrait4, portrait5];
 const places = [map0, map1, map2, map3];
 export const photo = (i) => `<img draggable="false" class="photo" src="${places[i]}" alt="">`;
 const paths = {
+  group:
+    '<circle cx="9.1" cy="8" r="3.32"/><path d="M2.5 19.8v-1.6A4.2 4.2 0 0 1 6.7 14h4.8a4.2 4.2 0 0 1 4.2 4.2v1.6M15.8 4.95a3.28 3.28 0 0 1 0 6.11M17.66 14.1a4.18 4.18 0 0 1 3.84 4.17v1.53"/>',
+  wifi: '<path d="M2 8.5a16.1 16.1 0 0 1 20 0M5.4 12a10.5 10.5 0 0 1 13.2 0M9.1 15.4a5.1 5.1 0 0 1 5.8 0"/><circle cx="12" cy="19" r=".9" fill="currentColor"/>',
+  copy: '<rect x="7" y="7" width="13" height="14" rx="2.5"/><path d="M4 16a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1"/>',
+  qr: '<path d="M3 3h6v6H3zm12 0h6v6h-6zM3 15h6v6H3zm11-1h2v4h-2zm6 0h1v1h-1zm0 6h1v1h-1zm-5 1h-1"/>',
   video: '<rect x="2" y="4" width="20" height="16" rx="4"/><path d="m10 8 6 4-6 4z" fill="currentColor"/>',
   camera:
     '<path d="M2 8q0-2 2-2h3l1.6-2h6.8L17 6h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2Z"/><circle cx="12" cy="12.6" r="4.1"/>',

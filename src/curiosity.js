@@ -1,6 +1,7 @@
-import { clamp, damp, dist, step, angleDiff } from './math.js';
-import { visible } from './navigation.js';
-import { track } from './level.js';
+import { clamp, damp, dist, step, angleDiff, sin, cos } from './math.js';
+import { visible, pathfind } from './navigation.js';
+import { slideCat, barrier } from './contacts.js';
+import { track, solids } from './level.js';
 import { kinds } from './rigid.js';
 
 // Free-roaming cats prefer a quiet path around loose objects. Choose a
@@ -27,8 +28,7 @@ export function choosePath(game, c, usual) {
     if (v.y + k.h < foot - 0.03) continue;
     consider(v, k.r + 0.204);
   }
-  const player = game.player;
-  if (Math.abs(c.y - player.y) < 0.39) consider(player, 0.395);
+  for (const player of game.runners) if (Math.abs(c.y - player.y) < 0.39) consider(player, 0.395);
   if (game.owner.stand > 0.67) consider(game.owner, 0.529);
   if (!near.length) return usual;
   let best = usual,
@@ -45,37 +45,104 @@ export function choosePath(game, c, usual) {
   return best;
 }
 
-// Only the nearest unobstructed cat answers. An exchange is local to the
-// room. It neither awards points nor wakes the resident in the next room.
-export function callCompanion(game) {
-  let best = null,
-    range = 3.64;
-  for (const c of game.cats) {
-    if (c === game.player || c.swipe > 0 || c.daze > 0 || c.speak > 0 || c.listen > 0) continue;
-    const d = dist(game.player, c);
-    if (d >= range || !visible(game.player, c, 0.062, game.partitions)) continue;
-    best = c;
-    range = d;
+// Leave the lane to face a playmate, then walk back to the nearest free
+// point on the lane. Never reset a displaced cat to its track coordinates.
+export function visit(game, c, dt) {
+  const r = c.response;
+  if (!r && !c.excursion) return false;
+  const v = (c.excursion ??= { time: 0, repath: 0 });
+  const other = r && game.cats[r.target];
+  let target = other;
+  let speed = 0;
+  if (other) {
+    v.time = 0;
+    v.home = null;
+    c.nap = damp(c.nap, 0, 10.9, dt);
+    const d = dist(c, other);
+    const canFollow = c.ground && Math.abs(c.y - other.y) < 0.25 && visible(c, other, 0.077, game.opaque);
+    if (canFollow) {
+      if (r.kind === 'retort' && r.age > 0.206 && r.age < 1.36 && c.id !== 4 && d < 1.64)
+        speed = clamp((d - 0.588) * 6, 0, 1.81);
+      if (r.kind === 'wu' && r.age > 0.291 && r.age < 1.125 && d < 2.963)
+        speed = clamp((d - 0.657) * 3.87, 0, 1.15);
+    }
+  } else {
+    v.time += dt;
+    if (!v.home || (v.repath -= dt) <= 0) {
+      let best = Infinity;
+      for (let n = -12; n <= 21; n++) {
+        // Project onto the tangent of the nearest sample as well. Rounding
+        // the distance to a grid made a cat turn all the way around to walk
+        // the last few centimetres and could leave it circling forever.
+        const sample = c.s + n * 0.142,
+          axis = track(sample);
+        const s = sample + clamp((c.x - axis.x) * axis.dx + (c.z - axis.z) * axis.dz, -0.071, 0.071);
+        const center = track(s);
+        const lane = clamp(center.dx * (c.z - center.z) - center.dz * (c.x - center.x), -1.106, 1.106);
+        const p = track(s, lane);
+        const cost = dist(c, p) + Math.abs(n) * 0.0021;
+        if (cost >= best || barrier(c, p, solids, p.yaw, 0.002)) continue;
+        if (cost > 0.1 && !visible(c, p, 0.126, game.opaque)) continue;
+        v.home = { ...p, s, lane };
+        best = cost;
+      }
+      v.home ??= { ...track(c.s, c.lane), s: c.s, lane: c.lane };
+      v.route = v.time > 0.82 && best > 0.22 ? pathfind(c, v.home) : [];
+      v.repath = 1.21;
+    }
+    const h = v.home;
+    if (dist(c, h) < 0.042 && Math.abs(angleDiff(c.angle, h.yaw)) < 0.317) {
+      c.s = h.s;
+      c.lane = h.lane;
+      c.excursion = null;
+      c.wander = null;
+      return false;
+    }
+    while (v.route.length && dist(c, v.route[0]) < 0.18) v.route.shift();
+    target = v.route[0] || h;
+    speed = clamp((dist(c, target) - 0.017) * 7, 0.0, 1.65);
   }
-  if (best) {
-    best.listen = 1.92;
-    best.reply = 0.697 + 0.077 * range;
-    best.rest = 0;
-  }
+  const d = dist(c, target);
+  const home = !other && d < 0.041 && !v.route.length;
+  const face = home ? v.home.yaw : Math.atan2(c.x - target.x, c.z - target.z);
+  const sideways = r?.kind === 'crab' ? c.nudge || 1 : 0;
+  const delta = angleDiff(c.angle, face);
+  const turning = other && r.kind === 'wu' && r.age < 0.243;
+  c.attention = damp(c.attention, other ? clamp(delta, -0.871, 0.871) : 0, 12, dt);
+  const desired = face + sideways * 1.11;
+  const limit = dt * (turning ? 0.96 : other ? 6.72 : 8.11);
+  c.angle += clamp(angleDiff(c.angle, desired), -limit, limit);
+  c.side = damp(c.side, 0, 11, dt);
+  c.lean = damp(c.lean, clamp(delta, -1, 1) * 0.33, 8, dt);
+  const go = home || Math.abs(delta) > 1.1 ? 0 : speed;
+  c.speed = damp(c.speed, go, go ? 10.72 : 21.22, dt);
+  const p = {
+    x: c.x + (c.pushX - sin(c.angle) * c.speed) * dt,
+    z: c.z + (c.pushZ - cos(c.angle) * c.speed) * dt,
+  };
+  const hit = slideCat(p, c);
+  if (!other && hit && hit.h - c.y < 0.913 && c.ground && c.jumpCooldown <= 0 && v.time > 0.38)
+    game.jump(c, true);
+  c.x = p.x;
+  c.z = p.z;
+  return true;
 }
 
 export function wander(game, c, usual, speed, dt) {
-  const p = game.player;
-  const d = dist(p, c);
+  let p = game.player,
+    d = dist(c, p);
+  for (const q of game.runners) {
+    const range = dist(c, q);
+    if (range < d && Math.abs(c.y - q.y) < 0.63) {
+      p = q;
+      d = range;
+    }
+  }
   const idle = (c.wander ??= { timer: 0, look: false, offset: c.lane, stop: 3.24 + c.i * 3.32 });
   if ((idle.timer -= dt) <= 0) {
     idle.offset = choosePath(game, c, usual);
     idle.look = d < 2.483 && visible(p, c, 0.064, game.partitions);
     idle.timer = 0.111;
-  }
-  if (c.reply > 0 && (c.reply -= dt) <= 0 && d < 4.33 && visible(p, c, 0.067, game.partitions)) {
-    c.speak = 0.55;
-    game.event('answer', { skin: c.id, p: c });
   }
   // Vary the pace and pause to listen without stopping on a ledge, under
   // an approaching shoe or in the middle of a jump.
@@ -106,9 +173,8 @@ export function wander(game, c, usual, speed, dt) {
 
 // On hearing a footfall the ears lead and the head follows, biased toward
 // the approaching palm. Ease back to neutral when running or facing away.
-export function watchNearby(game, dt) {
-  const p = game.player,
-    o = game.owner;
+export function watchNearby(game, dt, p = game.player) {
+  const o = game.owner;
   let yaw = 0,
     lift = 0;
   if (p.napTime === 0 && p.speed < 1.436 && p.ground) {
@@ -126,8 +192,8 @@ export function watchNearby(game, dt) {
       };
       weight = step(3.54, 1.09, distance) * step(0.063, 0.69, o.sit);
     } else {
-      for (let i = 1; i < game.cats.length; i++) {
-        const c = game.cats[i];
+      for (const c of game.cats) {
+        if (c === p) continue;
         const interest = c.listen > 0 ? 1 : step(1.38, 0.514, dist(c, p));
         if (interest > weight && visible(p, c, 0.064, game.partitions)) {
           focus = { x: c.x, y: c.y + 0.365, z: c.z };

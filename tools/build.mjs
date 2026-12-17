@@ -17,7 +17,7 @@ const coreOnly = {
 };
 export async function bundle(dev = false, lite = false) {
   const read = (file) => readFile(path.join(root, file), 'utf8');
-  const [js, html, css, license, cannon, fflate, splash, touchIcon] = await Promise.all([
+  const [js, html, css, license, cannon, fflate, qr, paths, scanner, splash, touchIcon] = await Promise.all([
     build({
       entryPoints: [path.join(root, 'src/main.js')],
       bundle: true,
@@ -32,10 +32,13 @@ export async function bundle(dev = false, lite = false) {
       define: { __DEV__: JSON.stringify(dev), __LITE__: JSON.stringify(lite) },
     }),
     read('src/shell.html'),
-    read('src/style.css'),
+    Promise.all(['src/style.css', 'src/net/room.css'].map(read)).then((styles) => styles.join('\n')),
     read('node_modules/three/LICENSE'),
     read('node_modules/cannon-es/LICENSE'),
     read('licenses/fflate.txt'),
+    read('node_modules/qrcode/license'),
+    read('node_modules/dijkstrajs/LICENSE.md'),
+    read('node_modules/jsqr/LICENSE'),
     readFile(path.join(root, lite ? 'src/assets/still0.webp' : 'src/assets/splash.webp'), 'base64'),
     readFile(path.join(root, 'src/assets/icon.png'), 'base64'),
   ]);
@@ -53,7 +56,20 @@ export async function bundle(dev = false, lite = false) {
       '<!-- APP -->',
       () =>
         '<!--\n' +
-        ['Three.js', license, 'cannon-es', cannon, 'fflate 0.8.2', fflate].join('\n') +
+        [
+          'Three.js',
+          license,
+          'cannon-es',
+          cannon,
+          'fflate 0.8.2',
+          fflate,
+          'qrcode',
+          qr,
+          'dijkstrajs',
+          paths,
+          'jsQR',
+          scanner,
+        ].join('\n') +
         '\n-->\n<script>\n' +
         js.outputFiles[0].text
           .replace(/^([\t ]*#(?:if|elif)\b[^\n]*?\S)[ \t]+$/gm, '$1')

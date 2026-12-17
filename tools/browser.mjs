@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
-async function launchFirefox() {
+export async function launchFirefox() {
   if (process.platform !== 'darwin') return firefox.launch({ headless: true });
   // Keep the test build's application data separate from the desktop
   // browser profile. Only the spawned process sees this temporary home.

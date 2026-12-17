@@ -2,6 +2,7 @@
 import { open } from './browser.mjs';
 import { createReplay } from './replay.mjs';
 import { createRoam } from './roam.mjs';
+import { createSocial } from './social.mjs';
 import { createReel } from './reel.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -11,14 +12,21 @@ import assert from 'node:assert/strict';
 const fps = Number(process.env.FPS || 60);
 const width = Number(process.env.WIDTH || 1280);
 const ffmpeg = process.env.FFMPEG || 'ffmpeg';
+const social = process.env.MODE === 'social';
 const free = process.env.MODE === 'free';
 const film = process.env.MODE === 'film';
 const maxSeconds = film ? 51 : 35;
 const file =
   process.argv[2] ||
-  (film ? '午夜猫车-四地图实录.mp4' : free ? '午夜猫车-自由探索.mp4' : '午夜猫车-实机演示.mp4');
+  (social
+    ? '午夜猫车-猫猫拳.mp4'
+    : film
+      ? '午夜猫车-四地图实录.mp4'
+      : free
+        ? '午夜猫车-自由探索.mp4'
+        : '午夜猫车-实机演示.mp4');
 const intro = Math.round(1.6 * fps);
-const resultLength = film ? 1 : Math.ceil(2.35 * fps);
+const resultLength = film || social ? 1 : Math.ceil(2.35 * fps);
 const raw = '.shots/replay.pcm',
   take = '.shots/replay-video.mp4';
 execFileSync(ffmpeg, ['-version']);
@@ -45,7 +53,7 @@ const encoder = spawn(
     '-preset',
     'medium',
     '-crf',
-    film ? '19' : '18',
+    film || social ? '19' : '18',
     take,
   ],
   { stdio: ['pipe', 'ignore', 'inherit'] }
@@ -101,7 +109,12 @@ try {
         return free && d.game.elapsed >= 22.78 ? 'outro' : d.game.phase;
       };
     },
-    [(free ? createRoam : createReplay).toString(), free, film ? createReel.toString() : '', maxSeconds + 1]
+    [
+      (free || social ? createRoam : createReplay).toString(),
+      free,
+      social ? createSocial.toString() : film ? createReel.toString() : '',
+      maxSeconds + 1,
+    ]
   );
   let shown = 0;
   for (; f < fps * maxSeconds && shown < resultLength; f++) {
@@ -116,7 +129,16 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(shown, resultLength);
   const stats = await page.evaluate(() => window.dev.game.summary());
-  if (free) {
+  if (social) {
+    const events = await page.evaluate(() => window.dev.capturedEvents);
+    for (const type of ['answer', 'groom', 'clap', 'caught', 'touch', 'wake', 'break'])
+      assert.ok(
+        events.some((e) => e[0] === type),
+        'Missing ' + type
+      );
+    assert.equal(events.filter((e) => e[0] === 'slap' && e[2] === 2).length, 2);
+    console.log('Captured social interactions', events);
+  } else if (free) {
     assert.ok(await page.evaluate(() => window.dev.game.allDone));
     assert.ok(stats.evaded > 0);
     console.log('Completed free roam', await page.evaluate(() => window.dev.game.tasks));
@@ -168,7 +190,7 @@ execFileSync(
     '-c:v',
     'copy',
     '-af',
-    'volume=1.32,afade=t=out:st=' + (length - 0.35) + ':d=0.35',
+    'volume=' + (social ? 2.15 : 1.32) + ',afade=t=out:st=' + (length - 0.35) + ':d=0.35',
     '-c:a',
     'aac',
     '-b:a',

@@ -1,7 +1,7 @@
 import { Body, Box, Cylinder, Sphere, Vec3, World, SAPBroadphase, Material } from 'cannon-es';
 import { clamp, sin, cos, dist, step, angleDiff } from './math.js';
 import { solids, bounds } from './level.js';
-import { visible } from './navigation.js';
+import { openPath, width } from './impact.js';
 
 // Dimensions are metres and correspond to the profiles in things.js. The
 // empty flower vase has a lower centre of mass than its geometric centre.
@@ -142,7 +142,6 @@ export class Dynamics {
       return b;
     });
     this.hits = [];
-    this.obstacles = solids.filter((s) => s.wall || s.h > 1.14);
     this.reset();
   }
   toJSON() {
@@ -183,7 +182,7 @@ export class Dynamics {
   }
   // Triggers only on actual body/paw overlap. Once an object is moving, Cannon
   // handles angular momentum, wall/furniture impacts and all object pairs.
-  touch(c, p, paw = false, vertical = c.vy) {
+  touch(c, p, paw = false, vertical = c.vy, previous = paw) {
     if (p.shattered || p.cooldown > 0) return;
     const cfg = kinds[p.kind];
     const body = this.bodies[p.id];
@@ -199,14 +198,36 @@ export class Dynamics {
     if (p.broken && body.aabbNeedsUpdate) body.updateAABB();
     const bottom = p.broken ? body.aabb.lowerBound.y : p.y;
     const top = p.broken ? body.aabb.upperBound.y : p.y + cfg.h;
-    const lateral = cfg.r;
+    // A fallen bottle can reach beyond the footprint of its upright base.
+    const lateral = p.broken
+      ? Math.max(
+          cfg.r,
+          Math.min(
+            cfg.h * 0.55,
+            (body.aabb.upperBound.x - body.aabb.lowerBound.x) * 0.5,
+            (body.aabb.upperBound.z - body.aabb.lowerBound.z) * 0.5
+          )
+        )
+      : cfg.r;
+    const chest = { x: c.x, y: c.y + 0.204, z: c.z };
     if (paw) {
-      if ((paw.x - x) ** 2 + (paw.z - z) ** 2 > (lateral + 0.064) ** 2) return;
-      if (paw.y + 0.053 < bottom || paw.y - 0.045 > top || !visible(c, p, 0.017, this.obstacles)) return;
+      const vx = paw.x - previous.x,
+        vz = paw.z - previous.z;
+      const t = clamp(((x - previous.x) * vx + (z - previous.z) * vz) / Math.max(1e-9, vx * vx + vz * vz));
+      const y = previous.y + (paw.y - previous.y) * t;
+      if ((previous.x + t * vx - x) ** 2 + (previous.z + t * vz - z) ** 2 > (lateral + 0.064) ** 2) return;
+      if (
+        y + 0.053 < bottom ||
+        y - 0.045 > top ||
+        !openPath(chest, body.position, 0.012) ||
+        !openPath(chest, paw, 0.012)
+      )
+        return;
     } else {
       if (c.y + 0.305 < bottom || c.y > top - 0.008) return;
       const f = forward - clamp(forward, -0.135, 0.173);
-      if (f * f + side * side > (0.108 + lateral) ** 2) return;
+      if (f * f + side * side > (0.108 * width(c) + lateral) ** 2 || !openPath(chest, body.position, 0.008))
+        return;
       if (p.broken) {
         const closing = -(body.velocity.x * dx + body.velocity.z * dz) + c.speed * forward;
         if (closing < 0.021 && vertical >= -0.35) return;
@@ -214,8 +235,14 @@ export class Dynamics {
           // A sliding tin ricochets off a stationary cat rather than being
           // relaunched in the direction it happens to be looking.
           const dot = (1.268 * closing) / Math.max(dx * dx + dz * dz, 0.019);
+          body.wakeUp();
           body.velocity.x += dx * dot;
           body.velocity.z += dz * dot;
+          if (closing > 0.115 && c.contact <= 0) {
+            c.contact = 0.22;
+            c.stumble = Math.max(c.stumble, 0.135);
+            this.game.event('brush', { p: c, strength: clamp(closing) });
+          }
           p.cooldown = 0.144;
           return;
         }
@@ -283,7 +310,7 @@ export class Dynamics {
           dz = c.z - a.z;
         const cfg = kinds[p.kind];
         const d = Math.hypot(dx, dz);
-        if (d > cfg.r + 0.107 || d < 0.00001) continue;
+        if (d > cfg.r + 0.107 || d < 0.00001 || !openPath(a, c, 0.006)) continue;
         const speed = (vx * dx + vz * dz) / d;
         if (speed < 0.168) continue;
         const energy = clamp(speed * 0.566, 0.331, 2.868);
@@ -306,7 +333,7 @@ export class Dynamics {
     p.age = 0;
     this.active = 1;
     if (kinds[p.kind].rolling && !this.game.rolling.includes(p)) this.game.rolling.push(p);
-    if (!was || (!p.scored && c === this.game.player)) {
+    if (!was || (!p.scored && c?.human)) {
       this.game.credit(p, c, paw);
       if (!was && p.kind === 'tissue') this.game.event('scatter', { prop: p, angle, strength: 1 });
     }
@@ -382,7 +409,7 @@ export class Dynamics {
         this.activate(other, c, false, p.angle);
         other.cooldown = 0.168;
         live = true;
-        if (c === this.game.player) this.game.event('chain');
+        if (c?.human) this.game.event('chain');
       }
       const cfg = kinds[p.kind];
       if (cfg.limit && speed > cfg.limit && p.age > 0.082) {

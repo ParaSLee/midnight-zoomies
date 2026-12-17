@@ -601,3 +601,74 @@ test(
     });
   }
 );
+
+test(
+  'Two new cats: touch call, high five, glancing hit and reply work offline',
+  { timeout: 36000 },
+  async () => {
+    await runBrowser({ mobile: true, w: 390, h: 844 }, async ({ page, shot }) => {
+      const tap = (cmd) =>
+        page
+          .locator('[data-cmd="' + cmd + '"]:visible')
+          .first()
+          .tap();
+      const paw = () => page.locator('[data-press="paw"]').tap();
+      await tap('skin-5');
+      assert.equal(await page.textContent('#currentCat'), '花卷');
+      await tap('free');
+      await page.locator('[data-press="meow"]').tap();
+      await page.locator('#hints').getByText(/击掌/).waitFor();
+      await paw();
+      await page.waitForFunction(() => document.getElementById('ns').textContent === '86');
+      await page.getByText('成交！', { exact: true }).waitFor();
+      await shot('phone-high-five');
+      await tap('pause');
+      await tap('home');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await tap('skin-4');
+      assert.equal(await page.textContent('#currentCat'), '墨宝');
+      await tap('free');
+      await paw();
+      await page.waitForFunction(() => document.getElementById('ns').textContent === '55');
+      await page.getByText('还你的！', { exact: true }).waitFor();
+      await shot('phone-counter');
+      await tap('pause');
+      await tap('home');
+      await tap('net');
+      await tap('net-help');
+      assert.ok((await page.locator('a[download]').getAttribute('href')).endsWith('/lan.zip'));
+      await tap('net-back');
+      await tap('net-join');
+      await page.fill('#netIn', 'wrong answer');
+      await tap('net-accept');
+      await page
+        .locator('#netError')
+        .getByText(/粘贴房主/)
+        .waitFor();
+      await tap('net-back');
+      await tap('net-back');
+      await tap('race');
+      await page.locator('#count').waitFor();
+    });
+  }
+);
+
+test(
+  'Character links preview either new coat without replacing the saved cat',
+  { timeout: 25000 },
+  async () => {
+    await runBrowser({ w: 1040, h: 620, lite: true }, async ({ page, click }) => {
+      const base = page.url();
+      await click('skin-2');
+      for (const name of ['墨宝', '花卷', null, '不存在']) {
+        await page.goto(name ? base + '?cat=' + encodeURIComponent(name) : base);
+        await page.waitForSelector('#currentCat');
+        assert.equal(await page.innerText('#currentCat'), !name || name === '不存在' ? '芝麻' : name);
+      }
+      await click('skin-5');
+      await page.reload();
+      await page.waitForSelector('#currentCat');
+      assert.equal(await page.innerText('#currentCat'), '花卷');
+    });
+  }
+);

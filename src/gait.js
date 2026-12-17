@@ -76,7 +76,20 @@ export const swipeDuration = 0.38;
 export function swipeReach(t) {
   return step(0.056, 0.321, t) * (1 - step(0.421, 0.91, t));
 }
-export function pawTarget(out, leg, phase, speed, run, gallop, jump, rise, sleep, swipe) {
+export function pawTarget(
+  out,
+  leg,
+  phase,
+  speed,
+  run,
+  gallop,
+  jump,
+  rise,
+  sleep,
+  swipe,
+  aim = null,
+  action = null
+) {
   const rear = leg >= 2,
     side = leg % 2 === 0 ? -1 : 1;
   const gait = pawCycle(phase, speed, rear, side, gallop);
@@ -95,14 +108,45 @@ export function pawTarget(out, leg, phase, speed, run, gallop, jump, rise, sleep
     const airZ = rear ? 0.439 - 0.024 * extend - 0.186 * fall : -0.246 - 0.223 * extend + 0.143 * fall;
     const airY = rear ? 0.108 + 0.021 * extend - 0.024 * fall : 0.144 - 0.045 * extend - 0.074 * fall;
     const pitch = rear ? -0.584 - 0.483 * extend - 0.33 * fall : -1.151 + 1.067 * extend - 0.163 * fall;
-    z = mix(z, airZ + lead, jump);
-    y = mix(y, airY - lead * 0.41, jump);
-    curl = mix(curl, pitch, jump);
-    x = mix(x, side * (rear ? 0.067 : 0.055) + lead * fall * 0.26, jump);
+    // A startled rebound is a short jump backwards. Fold the front paws
+    // inward and land with the hind legs underneath the hips.
+    const tuck = (action?.flinch || 0) * (1 - step(1.1, 2.1, speed));
+    const foldZ = rear ? 0.194 - 0.071 * fall : -0.221 + 0.04 * extend;
+    const foldY = rear ? 0.071 + 0.03 * extend : 0.163 - 0.081 * fall;
+    z = mix(z, mix(airZ, foldZ, tuck) + lead, jump);
+    y = mix(y, mix(airY, foldY, tuck) - lead * 0.41, jump);
+    curl = mix(curl, mix(pitch, rear ? -0.7 : -1.1, tuck), jump);
+    x = mix(x, side * ((rear ? 0.067 : 0.055) + 0.019 * tuck) + lead * fall * 0.26, jump);
   }
   z = mix(z, rear ? 0.052 : -0.247, sleep);
   y = mix(y, 0.022, sleep);
-  if (!leg && swipe > 0) {
+  if (action && !rear && jump < 0.22) {
+    const stamp = action.stamp || 0;
+    const lick = leg === 0 && !swipe ? action.groom || 0 : 0;
+    if (stamp) {
+      y += 0.111 * stamp;
+      z -= 0.066 * stamp;
+      x += 0.045 * side * stamp;
+      curl -= 0.47 * stamp;
+    }
+    if (lick) {
+      x = mix(x, -0.027, lick);
+      z = mix(z, -0.29, lick);
+      y = mix(y, 0.225 + 0.009 * sin(27 * action.age), lick);
+      curl = mix(curl, -0.83, lick);
+    }
+  }
+  const swing = leg === (aim?.leg ?? 0);
+  if (swing && swipe > 0 && aim) {
+    const f = swipeReach(swipe);
+    const raise = step(0, 0.211, swipe) * (1 - step(0.46, 0.897, swipe));
+    const wind = sin(PI * step(0, 0.369, swipe));
+    const follow = step(0.36, 0.526, swipe);
+    x = mix(x, aim.x + aim.side * (0.059 * wind - 0.063 * follow), f);
+    z = mix(z, aim.z + 0.051 * wind, f);
+    y = mix(y, aim.y + 0.066 * wind - 0.052 * follow, raise);
+    curl = mix(curl, -0.69 * wind + 0.23 * follow, raise);
+  } else if (swing && swipe > 0) {
     const f = swipeReach(swipe);
     const lift = step(0, 0.219, swipe) * (1 - step(0.216, 0.457, swipe));
     const press = step(0, 0.157, swipe) * (1 - step(0.541, 0.887, swipe));
@@ -112,7 +156,12 @@ export function pawTarget(out, leg, phase, speed, run, gallop, jump, rise, sleep
     z = mix(z, -0.391 + 0.117 * cross, f);
     curl = mix(curl, -0.51 * lift - 0.106, press);
   }
-  out.contact = gait.contact && jump < 0.01 && (!swipe || leg !== 0);
+  out.contact =
+    gait.contact &&
+    jump < 0.01 &&
+    (!swipe || !swing) &&
+    !(action?.stamp && !rear) &&
+    !(action?.groom && !leg);
   out.x = x;
   out.y = y;
   out.z = z;
@@ -120,6 +169,21 @@ export function pawTarget(out, leg, phase, speed, run, gallop, jump, rise, sleep
   out.outside = outside;
   out.lift = gait.y;
   return out;
+}
+// Keep the neck extension in the rig and in body / paw contacts in sync.
+// Bracing for a high five shifts weight back onto the hind legs.
+export function backLength(fast, phase, jump, sleep, arch, flinch) {
+  return (
+    0.134 + 0.029 * fast * Math.cos(phase + 0.82) + 0.045 * jump * (1 - flinch) - 0.026 * sleep - 0.021 * arch
+  );
+}
+export function headDepth(half, run, jump, sleep, flinch, arch, brace) {
+  return (
+    half + 0.088 + 0.054 * run + 0.024 * jump + 0.043 * sleep - 0.052 * flinch - 0.012 * arch - 0.042 * brace
+  );
+}
+export function swayAt(walk, phase, lean, aim, slash, groom) {
+  return 0.0065 * walk * sin(phase) - 0.027 * lean + (aim ? 0.026 * aim.side : 0.019) * slash - 0.019 * groom;
 }
 export function pawAt(c, leg, out = {}) {
   const speed = c.travel ?? c.speed;
@@ -134,7 +198,9 @@ export function pawAt(c, leg, out = {}) {
     c.jump,
     clamp(c.vy * 0.25, -1, 1),
     c.nap,
-    c.swipe ? 1 - c.swipe / swipeDuration : 0
+    c.swipe ? 1 - c.swipe / swipeDuration : 0,
+    c.aim,
+    c.act
   );
   const sn = sin(c.angle),
     cs = Math.cos(c.angle);

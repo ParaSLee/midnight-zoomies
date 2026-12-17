@@ -1,3 +1,4 @@
+import { swipeDuration } from './gait.js';
 import { angleDiff, clamp, mix } from './math.js';
 
 // The renderer can run at 30, 60, 120 Hz or any variable rate. It samples
@@ -20,18 +21,24 @@ const catKeys = [
   'attention',
   'lift',
 ];
+const poseKeys = ['age', 'arch', 'pin', 'jaw', 'stamp', 'groom', 'flinch', 'twist', 'blink'];
 const personKeys = ['x', 'z', 'sit', 'stand'];
 const cleanerKeys = ['x', 'z'];
 
 function channel(src, keys, heading) {
   const before = {},
     out = Object.create(src);
+  if (src.act) out.act = Object.create(src.act);
   return {
     out,
     capture() {
       for (const key of keys) before[key] = src[key];
       before.turn = src[heading];
       before.phase = src.phase;
+      if (src.act) {
+        before.swipe = src.swipe;
+        for (const key of poseKeys) before[key] = src.act[key];
+      }
     },
     sample(f) {
       if (Math.abs(src.x - before.x) > 0.29 || Math.abs(src.z - before.z) > 0.29) f = 1;
@@ -39,6 +46,16 @@ function channel(src, keys, heading) {
         const a = before[key],
           b = src[key];
         out[key] = a === undefined || b === undefined ? b : mix(a, b, f);
+      }
+      // A network sample spans several physics ticks. Keep the jaw, paws,
+      // ears and back in phase with the body between arrivals. A new swipe
+      // begins with a full-duration wind-up, not the end of the prior swipe.
+      if (src.act) {
+        out.swipe = mix(src.swipe > before.swipe ? swipeDuration : before.swipe, src.swipe, f);
+        for (const key of poseKeys) {
+          out.act[key] =
+            key === 'age' && src.act.age < before.age ? src.act.age : mix(before[key], src.act[key], f);
+        }
       }
       out[heading] = before.turn + angleDiff(before.turn, src[heading]) * f;
       if (before.phase !== undefined) {
@@ -60,7 +77,7 @@ export class FrameBlend {
     };
     const view = (this.view = Object.create(game));
     view.cats = game.cats.map((c) => copy(c, catKeys));
-    view.player = view.cats[0];
+    view.player = view.cats[game.player.i];
     view.robots = game.robots.map((robot) => copy(robot, cleanerKeys));
     view.owner = copy(game.owner, personKeys, 'yaw');
     this.prev = game.person.bones.map((m) => m.clone());

@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { bundle, root } from '../build.mjs';
 import path from 'node:path';
 import sharp from 'sharp';
+import { coats } from '../../src/coats.js';
 
 const html = await bundle(true);
 const cameras = [
@@ -45,7 +46,7 @@ try {
     window.dev.run(1.574);
   });
   await save('splash', 1200);
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < coats.length; i++) {
     await page.evaluate((i) => {
       window.dev.settings.skin = i;
       window.dev.reset('menu');
@@ -65,7 +66,7 @@ try {
   await page.evaluate(async () => {
     for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
   });
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < coats.length; i++) {
     await page.evaluate((id) => {
       const { view, g } = window.dev;
       const cat = view.cats[id];

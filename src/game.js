@@ -1,6 +1,19 @@
 import { surfaceAt } from './surfaces.js';
 import { Dynamics } from './rigid.js';
-import { callCompanion, watchNearby, wander } from './curiosity.js';
+import { watchNearby, wander, visit } from './curiosity.js';
+import { exposeScore, setupScores, updateOrder, summary } from './score.js';
+import { lineup } from './coats.js';
+import {
+  callCompanions,
+  catSlap,
+  greet,
+  offerPaw,
+  resolvePaws,
+  resetSocial,
+  socialTick,
+  touched,
+} from './social.js';
+import { aimPaw, padHit, push, recoil, openPath } from './impact.js';
 import { clearReach, palmContact, resolveActors, supportHeight, slideCat, barrier } from './contacts.js';
 import { HumanPose, leaveBed, sleepPoint, standPoint, stepToward } from './human.js';
 import { flightPose, pawAt, strideLength, swipeDuration } from './gait.js';
@@ -71,6 +84,13 @@ const resetTimers = [
   'afterJump',
   'boostLock',
   'foot',
+  'guard',
+  'socialCD',
+  'personCD',
+  'revenge',
+  'chatCD',
+  'brushTime',
+  'startled',
 ];
 const toes = {};
 const closeToBed = (p) => touches(p, bed, 0.41);
@@ -102,8 +122,11 @@ function slot(id, i) {
     boosting: false,
     elapsed: 0,
     finish: 0,
+    ride: -1,
   };
   for (const key of resetTimers) obj[key] = 0;
+  obj.human = i === 0;
+  resetSocial(obj);
   return obj;
 }
 function fishAt(s, lane, y) {
@@ -185,6 +208,7 @@ function treats(mode) {
 function defaultOwner() {
   return {
     ...sleepPoint(bed),
+    target: 0,
     yaw: -PI * 0.5,
     sit: 0,
     stand: 0,
@@ -250,7 +274,7 @@ export class Game {
     this.onEvent = onEvent;
     this.reset('menu', 0);
   }
-  reset(mode, skin = 0, laps = 1, level = 1, map = mapId) {
+  reset(mode, skin = 0, laps = 1, level = 1, map = mapId, seats = [], seat = 0) {
     selectMap(map);
     this.map = mapId;
     this.bedside = standPoint(bed);
@@ -268,16 +292,22 @@ export class Game {
     this.time = 0;
     this.countdown = mode === 'race' ? 2.7 : 0;
     this.countDigit = 0;
-    this.cats = [0, 1, 2, 3].map((_, i) => slot((skin + i) % 4, i));
-    this.player = this.cats[0];
+    this.cats = lineup(skin, mapId, mode, seats).map(slot);
+    for (const cat of this.cats) cat.human = cat.i < Math.max(1, seats.length);
+    setupScores(this, seat);
     this.owner = defaultOwner();
     this.person = new HumanPose().solve(this.owner, bed, 0, this.player);
     if (mode === 'free') {
       this.cats.slice(1).forEach((c, i) => {
-        c.s = 9 + i * 14;
-        c.lane = [-0.92, 0.31, 0.91][i];
+        // At the start two cats are already sizing each other up. Leave
+        // a clear route round them, and space out human players on the grid.
+        c.s = c.human ? 0.14 : [9, 0.656, 2.266][i];
+        c.lane = c.human ? lanes[c.i] : [-0.92, -0.311, -0.329][i];
         const p = track(c.s, c.lane);
-        Object.assign(c, { x: p.x, z: p.z, angle: p.yaw, y: floorAt(p, 1.22) });
+        const ready = !c.human && i > 0;
+        const angle = ready ? Math.atan2(p.x - this.player.x, p.z - this.player.z) : p.yaw;
+        Object.assign(c, { x: p.x, z: p.z, angle, floor: floorAt(p, 1.22), y: floorAt(p, 1.22) });
+        if (ready) greet(c, this.player, i === 1 ? 6.41 : 4.13);
       });
     }
     this.origins = breakables;
@@ -290,45 +320,32 @@ export class Game {
     this.loud = false;
     this.tv = false;
     this.remoteCD = 0;
+    this.noisemaker = this.tvOwner = 0;
     this.display = 'clock';
-    this.rank = 1;
-    this.lap = 1;
-    this.combo = 0;
-    this.comboTime = 0;
-    this.maxCombo = 0;
-    this.score = 0;
-    this.fishCount = 0;
     this.noise = 0;
     this.bump = 0;
     this.wakeCount = 0;
-    this.broken = 0;
-    this.over = 0;
     this.evaded = 0;
-    this.jumps = 0;
-    this.clean = 0;
-    this.crashes = 0;
-    this.lapTimes = [];
-    this.lapTime = 0;
-    this.hint = null;
     this.staged = false;
     this.finishTime = 0;
     this.transition = 0;
-    this.slept = false;
-    this.sleepWin = false;
     this.inspectTime = 0;
     this.inspectLimit = 5.6;
     this.verdictTime = 0;
-    this.finalRank = 0;
     this.tasks = { smash: 0, wake: 0, hide: 0, keys: 0 };
     this.allDone = false;
     this.cameraYaw = 0;
     this.pitch = 0;
-    this.comboFlash = 0;
-    this.wasBed = false;
     this.wasKeys = false;
     this.room = room(this.player.x, this.player.z);
     this.pressed = {};
     this.event('reset', { mode });
+  }
+  get hint() {
+    return this.player.hint;
+  }
+  set hint(h) {
+    this.player.hint = h;
   }
   event(type, data = {}) {
     this.onEvent({ type, ...data });
@@ -359,29 +376,33 @@ export class Game {
       if (this.allDone) this.event('all');
     }
   }
-  award(n, what, position = this.player, link = true) {
+  award(n, what, position = this.player, link = true, c = this.player) {
+    const card = c.card;
     if (link) {
-      this.combo = this.comboTime > 0 ? Math.min(12, this.combo + 1) : 1;
-      this.maxCombo = Math.max(this.maxCombo, this.combo);
-      this.comboTime = 2.37;
-      this.comboFlash = 0.36;
+      card.combo = card.comboTime > 0 ? Math.min(12, card.combo + 1) : 1;
+      card.maxCombo = Math.max(card.maxCombo, card.combo);
+      card.comboTime = 2.37;
+      card.comboFlash = 0.36;
     }
-    const points = Math.round(n * (link ? 1 + Math.max(0, this.combo - 1) * 0.16 : 1));
-    this.score += points;
-    this.event('award', { points, what, p: { ...position } });
+    const points = Math.round(n * (link ? 1 + Math.max(0, card.combo - 1) * 0.16 : 1));
+    card.score += points;
+    const { x, y, z } = position;
+    this.event('award', { points, what, p: { x, y, z }, to: this.mode === 'free' ? -1 : c.i });
   }
-  addNoise(v) {
+  addNoise(v, source = this.player) {
+    if (source?.human && this.noise < 99.9) this.noisemaker = source.i;
     this.noise = clamp(this.noise + v, 0, 100);
   }
-  wake(force = false) {
+  wake(force = false, source = this.player) {
     const o = this.owner;
     if (o.mode !== 'asleep') return;
     if (!force && this.noise < 99.9) return;
+    o.target = source.i;
     o.mode = 'rise';
     o.time = 0;
     o.surprise = 1;
     this.wakeCount++;
-    this.event('wake', { near: dist(o, this.player) < 5 });
+    this.event('wake', { near: dist(o, source) < 5 });
     this.objective('wake');
     this.noise = 100;
   }
@@ -392,53 +413,62 @@ export class Game {
     c.jumpCooldown = 0.23;
     c.jump = 0;
     c.afterJump = auto ? 0 : 0.82;
-    if (c === this.player) {
+    if (c.human) {
       if (!auto) {
-        this.event('jump');
-        this.jumps++;
-        this.addNoise(2);
+        this.event('jump', { to: c.i });
+        c.card.jumps++;
+        this.addNoise(2, c);
       }
       c.nap = 0;
     }
   }
   credit(b, c, byPaw) {
-    const me = c === this.player;
+    const me = !!c?.human;
     this.event('break', { prop: b, angle: b.angle, me, byPaw });
     if (me && !b.scored) {
       b.scored = true;
-      this.broken++;
+      c.card.broken++;
       this.objective('smash');
-      this.award(byPaw ? 85 : 60, propNames[b.kind], b);
-      this.addNoise(b.kind === 'vase' || b.kind === 'plates' ? 21 : 12);
+      this.award(byPaw ? 85 : 60, propNames[b.kind], b, true, c);
+      this.addNoise(b.kind === 'vase' || b.kind === 'plates' ? 21 : 12, c);
       c.stamina = Math.min(100, c.stamina + 6);
       c.boostBuff = Math.max(c.boostBuff, 0.18);
     }
   }
-  swipe(c) {
+  swipe(c, counter = false) {
     c.swipe = swipeDuration;
-    this.event('swipe');
-    this.addNoise(5);
+    c.counter = counter;
+    c.aim = aimPaw(this, c);
+    c.struck = false;
+    c.pad = pawAt(c, c.aim?.leg ?? 0);
+    if (c.aim?.step && c.ground) {
+      const q = this.cats[c.aim.target];
+      push(c, q.x - c.x, q.z - c.z, c.aim.step * 14.6);
+    }
+    offerPaw(this, c);
+    this.event('swipe', { p: c });
+    if (c.human) this.addNoise(5, c);
   }
   strike(c) {
     const progress = 1 - c.swipe / swipeDuration;
-    if (progress < 0.163 || progress > 0.612) return;
-    const target = pawAt(c, 0, toes);
-    for (const b of this.props) this.dynamics.touch(c, b, target);
-    for (let cat of this.cats.slice(1)) {
-      if (
-        dist(cat, target) < 0.307 &&
-        target.y >= cat.y - 0.02 &&
-        target.y < cat.y + 0.412 &&
-        cat.immunity <= 0 &&
-        visible(c, cat, 0.012, this.opaque)
-      ) {
-        cat.daze = 0.72;
-        cat.immunity = 2.12;
-        cat.wobble = 0.47;
-        this.award(55, '抢位', cat);
-        this.event('hiss');
+    const target = pawAt(c, c.aim?.leg ?? 0, toes);
+    const prev = c.pad || target;
+    if (progress < 0.163 || progress > 0.612) {
+      if (c.pad) Object.assign(c.pad, target);
+      return;
+    }
+    for (const b of this.props) this.dynamics.touch(c, b, target, c.vy, prev);
+    if (!c.struck) {
+      for (const cat of this.cats) {
+        if (c.aim?.clap && c.aim.target === cat.i && progress < 0.486) continue;
+        if (!padHit(c, cat, prev, target)) continue;
+        catSlap(this, c, cat, target);
+        c.struck = true;
+        break;
       }
     }
+    if (c.pad) Object.assign(c.pad, target);
+    if (!c.human) return;
     if (
       this.mode === 'free' &&
       this.remoteCD <= 0 &&
@@ -447,30 +477,23 @@ export class Game {
     ) {
       this.tv = !this.tv;
       this.remoteCD = 0.83;
+      this.tvOwner = c.i;
       this.event('tv', { on: this.tv });
       if (this.tv) {
-        this.addNoise(37);
-        this.award(135, mapId === 3 ? '打开投影' : '打开电视');
+        this.addNoise(37, c);
+        this.award(135, mapId === 3 ? '打开投影' : '打开电视', c, true, c);
       }
     }
-    this.tease(target, 0.231);
+    this.tease(target, 0.231, c);
   }
   meow(c) {
     c.speak = 0.87;
-    this.addNoise(14);
-    this.event('meow', { skin: c.id });
-    this.tease(c, 3.26);
-    if (this.mode === 'free') {
-      callCompanion(this);
-      return;
-    }
-    for (let cat of this.cats.slice(1))
-      if (dist(c, cat) < 1.76 && cat.immunity <= 0) {
-        cat.wobble = 0.58;
-        cat.immunity = 1.42;
-      }
+    this.addNoise(14, c);
+    const n = callCompanions(this, c);
+    this.event('meow', { skin: c.id, p: c, challenge: n > 0 });
+    this.tease(c, 3.26, c);
   }
-  tease(c, r) {
+  tease(c, r, source = this.player) {
     const o = this.owner;
     if (o.caughtCD > 0) return;
     const nearBody =
@@ -487,11 +510,19 @@ export class Game {
             return Math.hypot(c.x - a.x - q * dx, c.y - a.y - q * dy, c.z - a.z - q * dz) < radius + 0.077;
           });
     if (
+      (r > 1 || openPath({ x: source.x, y: source.y + 0.221, z: source.z }, c)) &&
       (nearBody || (r > 2 && o.mode === 'asleep' && closeToBed(c))) &&
       visible(c, o, 0.021, this.partitions)
     ) {
-      this.award(100, o.mode === 'asleep' ? '叫早服务' : '逗' + resident());
-      this.wake(true);
+      this.award(100, o.mode === 'asleep' ? '叫早服务' : '逗' + resident(), source, true, source);
+      this.wake(true, source);
+      if (o.mode === 'chase') {
+        if (o.target !== source.i) {
+          o.repath = o.reach = o.gesture = 0;
+          o.route = [];
+        }
+        o.target = source.i;
+      }
       o.surprise = 1;
       o.checking = Math.max(o.checking, 0.1);
       o.caughtCD = 1.16;
@@ -499,8 +530,9 @@ export class Game {
     }
   }
   action(c) {
-    if (this.pressed.paw && c.swipe <= 0) this.swipe(c);
-    if (this.pressed.meow && c.speak <= 0) this.meow(c);
+    const buttons = c === this.player ? this.pressed : c.buttons;
+    if (buttons.paw && c.swipe <= 0) this.swipe(c);
+    if (buttons.meow && c.speak <= 0) this.meow(c);
     if (c.jumpQueue > 0 && c.ground && c.jumpCooldown <= 0 && c.stun <= 0.07) this.jump(c);
   }
   advance(dt, c) {
@@ -512,7 +544,7 @@ export class Game {
     if (c.boosting) {
       c.stamina = clamp(c.stamina - dt * sprintCost, 0, 100);
       if (c.stamina === 0) c.boostLock = 1.32;
-      this.addNoise(dt * 5.3);
+      this.addNoise(dt * 5.3, c);
     } else c.stamina = Math.min(100, c.stamina + dt * (c.boostLock > 0 ? 13 : 16.9));
   }
   predict(c, range = 2.24) {
@@ -543,7 +575,9 @@ export class Game {
     if (c.wobble > 0) want += (i % 2 ? -0.62 : 0.69) * c.wobble * 2;
     let sprint = sin(phase * 1.61) > 0.67;
     const launch = c.elapsed < [0.09, 0.23, 0.02][i] && !free;
-    const gap = this.player.s - c.s;
+    let leader = this.player.s;
+    for (const cat of this.runners) leader = Math.max(cat.s, leader);
+    const gap = leader - c.s;
     const chase = 1 - step(0.74, 0.92, c.s / (trackLength * this.laps));
     const catchup = free ? 0 : clamp(gap * 0.142, -0.24, 0.876) * chase;
     const burst = (1 - step(2.1, 5.6, part)) * [1.11, 0.67, 0.87][i];
@@ -569,7 +603,7 @@ export class Game {
     return launch ? 0 : speed;
   }
   raceMove(dt, c, input) {
-    const user = c === this.player;
+    const user = c.human;
     let desired;
     if (user) {
       this.stamina(dt, c, input.boost && !input.brake);
@@ -581,15 +615,18 @@ export class Game {
     } else desired = this.ai(c, dt);
     if (c.stun > 0.08) desired = 0;
     if (c.slow > 0) desired *= 0.56;
+    if (user && c.daze > 0) desired *= 0.47;
     c.speed = damp(c.speed, desired, c.stun > 0 ? 18 : 6.42, dt);
     if (c.stun <= 0.08 && c.vault > 0 && c.ground) {
       this.jump(c, true);
       c.vault = 0;
     }
     const at = c.s;
-    const nextS = at + Math.max(0, c.speed) * dt;
+    const axis = track(at, c.lane);
+    const nudge = -axis.dz * c.pushX + axis.dx * c.pushZ;
+    const nextS = at + Math.max(0, c.speed + axis.dx * c.pushX + axis.dz * c.pushZ) * dt;
     const prevLane = c.lane;
-    let lane = clamp(prevLane + c.side * dt, -1.126, 1.126);
+    let lane = clamp(prevLane + (c.side + nudge) * dt, -1.126, 1.126);
     if (Math.abs(lane) > 1.125) c.side *= 0.42;
     for (let other of this.cats) {
       if (
@@ -639,21 +676,26 @@ export class Game {
     c.angle = dampAngle(c.angle, turn - Math.atan2(c.side, Math.max(2.64, c.speed)) * 0.62, 13.5, dt);
     c.lean = damp(c.lean, clamp(-c.side * 0.26 + sin(turn - q.yaw) * 2.1, -1.28, 1.28), 9, dt);
     if (user && this.mode === 'race') {
-      this.hint = c.ground && c.stun <= 0 ? this.predict(c, Math.max(c.speed, 2.75) * 0.94) : null;
-      if (Math.floor((c.s - 0.39) / trackLength) >= this.lap) {
-        this.lapTimes.push(this.elapsed - (this.lapTime || 0));
-        this.lapTime = this.elapsed;
-        if (this.lap === this.laps) {
-          c.finish = this.elapsed;
-        } else {
-          this.lap++;
-          this.loud = false;
-          this.display = 'clock';
-          this.event('lap', { lap: this.lap });
-          for (let f of this.fish) f.taken = false;
-          this.dynamics.reset();
-          this.event('resetProps');
-          this.noise *= 0.41;
+      c.hint = c.ground && c.stun <= 0 ? this.predict(c, Math.max(c.speed, 2.75) * 0.94) : null;
+      const card = c.card;
+      if (Math.floor((c.s - 0.39) / trackLength) >= card.lap) {
+        card.lapTimes.push(this.elapsed - card.lapTime);
+        card.lapTime = this.elapsed;
+        if (card.lap === this.laps) c.finish = this.elapsed;
+        else {
+          card.lap++;
+          this.event('lap', { lap: card.lap, to: c.i });
+          // One shared set of objects, even if two players cross on
+          // adjacent ticks. Only the first runner resets the next lap.
+          if (card.lap > this.restoredLap) {
+            this.restoredLap = card.lap;
+            this.loud = false;
+            this.display = 'clock';
+            for (const f of this.fish) f.taken = false;
+            this.dynamics.reset();
+            this.event('resetProps');
+            this.noise *= 0.41;
+          }
         }
       }
     } else if (this.mode === 'race' && c.s >= this.laps * trackLength + 0.39 && !c.finish)
@@ -672,33 +714,34 @@ export class Game {
         c.afterJump = 0;
       }
     } else {
-      c.stun = c === this.player ? difficulty[this.level].stun : 0.49;
+      c.stun = c.human ? difficulty[this.level].stun : 0.49;
     }
     c.stumble = 0.42;
     c.speed *= 0.12;
     c.boostLock = Math.max(c.boostLock, 1.04);
-    if (c === this.player) {
-      this.combo = 0;
-      this.comboTime = 0;
-      this.bump = 1;
-      this.crashes++;
-      this.addNoise(10);
-      this.event('hit', { ob: b });
+    if (c.human) {
+      c.card.combo = 0;
+      c.card.comboTime = 0;
+      if (c === this.player) this.bump = 1;
+      c.card.crashes++;
+      this.addNoise(10, c);
+      this.event('hit', { ob: b, to: c.i });
     }
   }
   freeMove(dt, c, input) {
     const x = input.x || 0,
       z = input.z || 0;
     const l = Math.hypot(x, z);
-    const sleeping = input.nap && c.ground && !this.pressed.jump;
+    const sleeping = input.nap && c.ground && !(c === this.player ? this.pressed : c.buttons).jump;
     c.nap = damp(c.nap, sleeping ? 1 : 0, sleeping ? 8 : 12, dt);
     c.napTime = sleeping ? c.napTime + dt : 0;
     if (!sleeping) this.action(c);
     this.stamina(dt, c, input.boost && l > 0 && !sleeping);
     let targetSpeed = sleeping ? 0 : (c.boosting ? 4.32 : 2.31) * Math.min(1, l) * (c.slow > 0 ? 0.34 : 1);
+    if (c.daze > 0) targetSpeed *= 0.33;
     c.speed = damp(c.speed, targetSpeed, l > 0 ? 11 : 18, dt);
     if (l > 0.05 && !sleeping) {
-      const goal = this.cameraYaw - Math.atan2(x, z);
+      const goal = (input.yaw ?? this.cameraYaw) - Math.atan2(x, z);
       c.lean = damp(c.lean, clamp(sin(goal - c.angle) * 1.75, -1.2, 1.2), 10, dt);
       c.angle = dampAngle(c.angle, goal, c.ground ? 18 : 11, dt);
     } else c.lean = damp(c.lean, 0, 11, dt);
@@ -706,13 +749,13 @@ export class Game {
     c.carriedX = deck && c.ground ? deck.vx * dt : 0;
     c.carriedZ = deck && c.ground ? deck.vz * dt : 0;
     const proposed = {
-      x: c.x + c.carriedX - sin(c.angle) * c.speed * dt,
-      z: c.z + c.carriedZ - cos(c.angle) * c.speed * dt,
+      x: c.x + c.carriedX + (c.pushX - sin(c.angle) * c.speed) * dt,
+      z: c.z + c.carriedZ + (c.pushZ - cos(c.angle) * c.speed) * dt,
     };
     const hit = slideCat(proposed, c);
     if (hit && c.ground && l > 0.12 && hit.h - c.y > 0.1 && hit.h - c.y < 1.06)
-      this.hint = { ob: hit, dist: 0.09, near: 0.32 };
-    else this.hint = null;
+      c.hint = { ob: hit, dist: 0.09, near: 0.32 };
+    else c.hint = null;
     const robot = barrier(c, proposed, this.robots);
     if (robot && c.immunity <= 0) this.crash(c, robot);
     c.x = proposed.x;
@@ -720,7 +763,7 @@ export class Game {
     if (c.nap > 0.62) this.noise = Math.max(0, this.noise - dt * 24);
   }
   physics(dt, c) {
-    const user = c === this.player;
+    const user = c.human;
     const last = c.ground;
     c.vy -= gravity * dt;
     c.y += c.vy * dt;
@@ -735,6 +778,7 @@ export class Game {
     }
     let base = floorAt(c, Math.min(2.47, c.y + 0.089), 0.118);
     const onBed = Math.abs(c.x - bed.x) < bed.w * 0.5 + 0.02 && Math.abs(c.z - bed.z) < bed.d * 0.5 + 0.07;
+    const perched = c.onOwner;
     base = supportHeight(this, c, base);
     c.floor = base;
     if (c.y < base && c.vy > 0 && base < 0.245) c.y = base;
@@ -742,16 +786,18 @@ export class Game {
     if (c.ground) {
       const impact = c.vy;
       c.y = base;
+      if (c.onOwner && (!perched || !last))
+        touched(this, c, 'perch', c.x - this.owner.x, c.z - this.owner.z, 0);
       c.vy = 0;
       c.jump = 0;
       if (!last) c.land = clamp(-impact * 0.039, 0, 0.202);
       if (!last && impact < -0.74 && user) {
-        this.event('land', { hard: impact < -4.1, surface: surfaceAt(c, base) });
+        this.event('land', { to: c.i, hard: impact < -4.1, surface: surfaceAt(c, base) });
         if (c.afterJump > 0 && c.stun <= 0) {
-          this.clean++;
+          c.card.clean++;
           if (base > 0.12) {
-            this.award(40, onBed ? '床垫弹跳' : base > 0.56 ? '高处落脚' : '轻巧上桌');
-            this.addNoise(5);
+            this.award(40, onBed ? '床垫弹跳' : base > 0.56 ? '高处落脚' : '轻巧上桌', c, true, c);
+            this.addNoise(5, c);
           }
         }
         c.afterJump = 0;
@@ -759,14 +805,14 @@ export class Game {
     } else flightPose(c, dt, gravity);
     if (user) {
       const landedBed = c.ground && base >= bed.h - 0.012 && onBed;
-      if (landedBed && !this.wasBed) {
-        this.addNoise(26);
+      if (landedBed && !c.wasBed) {
+        this.addNoise(26, c);
         if (this.owner.mode === 'asleep') {
-          this.wake(true);
-          this.award(125, '踩醒' + resident());
+          this.wake(true, c);
+          this.award(125, '踩醒' + resident(), c, true, c);
         } else this.event('bed');
       }
-      this.wasBed = landedBed;
+      c.wasBed = landedBed;
       let keys = false;
       if (
         c.y >= desk.h - 0.04 &&
@@ -786,28 +832,24 @@ export class Game {
           }
         }
       }
-      if (c.swipe > 0) this.strike(c);
-      if (keys && !this.wasKeys) {
+      if (keys && !c.wasKeys) {
         this.display = 'cat';
         this.event('keyboard');
-        this.award(130, '乱敲键盘');
-        this.addNoise(14);
+        this.award(130, '乱敲键盘', c, true, c);
+        this.addNoise(14, c);
         this.objective('keys');
       }
-      this.wasKeys =
+      c.wasKeys =
         keys ||
-        (this.wasKeys &&
-          Math.abs(c.z - desk.z) < 0.403 &&
-          Math.abs(c.x - desk.x) < 0.54 &&
-          c.y < desk.h + 0.24);
+        (c.wasKeys && Math.abs(c.z - desk.z) < 0.403 && Math.abs(c.x - desk.x) < 0.54 && c.y < desk.h + 0.24);
       for (const f of this.fish)
         if (!f.taken && Math.abs(c.y + 0.201 - f.y) < 0.488 && dist(c, f) < 0.325) {
           f.taken = true;
-          this.fishCount++;
+          c.card.fishCount++;
           this.event('fish', { p: f });
-          this.award(18, '', f, false);
+          this.award(18, '', f, false, c);
           c.stamina = clamp(c.stamina + 8, 0, 100);
-          if (this.fishCount % 4 === 0) c.boostBuff = 0.53;
+          if (c.card.fishCount % 4 === 0) c.boostBuff = 0.53;
         }
     }
     if (c.speed > 0.061 || vertical < -0.86 || this.dynamics.active) {
@@ -819,7 +861,13 @@ export class Game {
     // Count a diagonal pair as one beat, and suppress steps against walls.
     for (const c of this.cats) {
       const me = c === this.player;
-      if (!c.ground || c.finish || c.travel < 0.19 || c.nap > 0.22 || (!me && dist(c, this.player) > 3.85)) {
+      if (
+        !c.ground ||
+        c.finish ||
+        c.travel < 0.19 ||
+        c.nap > 0.22 ||
+        (!me && !this.runners.some((r) => dist(c, r) <= 3.85))
+      ) {
         c.paws = 0;
         continue;
       }
@@ -830,7 +878,7 @@ export class Game {
       if (!landing || c.foot > 0) continue;
       const surface = surfaceAt(c, c.floor);
       this.event('step', { p: c, speed: c.travel, me, surface, rear: !(landing & 3) });
-      c.foot = me ? 0.053 : 0.117;
+      c.foot = c.human ? 0.053 : 0.117;
     }
   }
   solvePerson(dt) {
@@ -861,11 +909,17 @@ export class Game {
           (1 - step(0.9, 3.64, o.turning))
         : 0;
     o.crouch = damp(o.crouch || 0, flex, flex > o.crouch ? 5.57 : 7.73, dt);
-    this.person.solve(o, bed, this.time, this.player);
+    this.person.solve(o, bed, this.time, this.cats[o.target] || this.player);
     this.dynamics.feet(o, this.person.feet, dt);
     for (const f of this.person.feet) {
       const low = f.height < 0.014;
-      if (low && !f.down && o.stand > 0.85 && o.speed > 0.083 && dist(o, this.player) < 10.5) {
+      if (
+        low &&
+        !f.down &&
+        o.stand > 0.85 &&
+        o.speed > 0.083 &&
+        this.runners.some((r) => dist(o, r) < 10.5)
+      ) {
         this.event('shoe', { p: f.center, speed: o.speed, surface: surfaceAt(f.center) });
       }
       f.down = low || (f.height < 0.028 && f.down);
@@ -873,7 +927,7 @@ export class Game {
   }
   tickOwner(dt) {
     const o = this.owner,
-      c = this.player,
+      c = this.cats[o.target] || this.player,
       free = this.mode === 'free';
     o.time += dt;
     o.surprise = Math.max(0, o.surprise - dt * 1.33);
@@ -881,7 +935,8 @@ export class Game {
     if (o.mode === 'asleep') {
       // On the circuit a loud burst gives a speed bonus. The owner only hears
       // the pack near the bed. In free play noise anywhere can start a chase.
-      if (free || dist(c, o) < 0.73) this.wake();
+      const source = free ? this.cats[this.noisemaker] : this.runners.find((r) => dist(r, o) < 0.73);
+      if (source) this.wake(false, source);
       return;
     }
     if (o.mode === 'rise') {
@@ -991,7 +1046,7 @@ export class Game {
           o.reach = 0;
           o.observe = 1.306;
           o.hold = o.gesture;
-          this.award(210, '装睡成功');
+          this.award(210, '装睡成功', c, true, c);
           this.objective('hide');
           this.evaded++;
           this.noise = 0;
@@ -1011,7 +1066,7 @@ export class Game {
   }
   tryCatch() {
     const o = this.owner,
-      c = this.player;
+      c = this.cats[o.target] || this.player;
     if (
       o.mode !== 'chase' ||
       o.caughtCD > 0 ||
@@ -1020,10 +1075,12 @@ export class Game {
       !palmContact(this.person, o.arm, c)
     )
       return;
-    this.event('caught');
+    this.event('caught', { to: c.i });
+    const hand = this.person.joints[o.arm === 1 ? 25 : 26];
+    touched(this, c, 'caught', c.x - hand.x + (c.x - o.x) * 0.24, c.z - hand.z + (c.z - o.z) * 0.24, 1.88);
     c.slow = 0.66;
     c.stumble = Math.max(0.273, c.stumble);
-    this.bump = 0.69;
+    if (c === this.player) this.bump = 0.69;
     this.score = Math.max(0, this.score - 45);
     this.noise = 5;
     this.comboTime = this.combo = 0;
@@ -1037,10 +1094,9 @@ export class Game {
   finish() {
     this.frenzy = 0;
     this.phase = 'inspect';
-    this.player.boosting = false;
+    for (const p of this.runners) p.boosting = false;
     this.inspectTime = 0;
     this.hint = null;
-    this.finalRank = this.rank;
     this.event('finish', { rank: this.rank });
   }
   coast(cat, dt) {
@@ -1097,6 +1153,7 @@ export class Game {
       route,
     });
     this.cats.forEach((cat, i) => {
+      resetSocial(cat);
       const x = [-0.159, -0.795, 0.413, 0.982][i];
       const z = i === 0 ? 4.569 : 4.715 + 0.115 * (i % 2);
       const length = i === 0 ? 0.112 : cat.finish ? 0.138 : 0.53 + 0.171 * i;
@@ -1121,7 +1178,7 @@ export class Game {
       });
     });
   }
-  inspect(dt, input) {
+  inspect(dt, input, others) {
     this.finishTime += dt;
     this.transition = step(0.036, 0.307, this.finishTime) * (1 - step(0.361, 0.676, this.finishTime));
     if (!this.staged) {
@@ -1134,7 +1191,7 @@ export class Game {
     const t = (this.inspectTime += dt);
     const c = this.player,
       o = this.owner;
-    const hiding = this.slept ? this.sleepWin : !!input.nap;
+    const hiding = (cat) => (cat.card.slept ? cat.card.sleepWin : !!(cat === c ? input : others[cat.i])?.nap);
     for (const cat of this.cats) {
       const { z, length, duration } = cat.arrival;
       const f = clamp(t / duration);
@@ -1144,10 +1201,11 @@ export class Game {
       cat.speed = distance / dt;
       cat.phase = mod(cat.phase + distance / strideLength(cat.speed), 1);
       cat.angle = dampAngle(cat.angle, -cat.x * 0.186, 4.547, dt);
-      const curl = cat.i ? t > duration - 0.072 : hiding;
+      const curl = cat.human ? hiding(cat) : t > duration - 0.072;
       cat.nap = damp(cat.nap, curl ? 1 : 0, 6.37, dt);
     }
-    const leaving = this.sleepWin && this.verdictTime > 0.843;
+    const win = this.runners.every((cat) => cat.card.sleepWin);
+    const leaving = win && this.verdictTime > 0.843;
     if (leaving) {
       const sign = this.map === 1 ? -1 : 1;
       const away = { x: o.x + 0.948 * sign, z: o.z - 0.271 };
@@ -1158,64 +1216,47 @@ export class Game {
       stepToward(o, next, dt, dist(o, this.inspectionSpot) < 0.033 ? 0 : 1.581, o.route[1], c);
     }
     o.checking = step(1.34, 2.362, t) * (1 - step(0.328, 0.863, this.verdictTime));
-    if (!this.slept) {
-      c.napTime = hiding ? c.napTime + dt : 0;
-      this.noise = damp(this.noise, hiding ? 0 : 92, hiding ? 2.1 : 1.2, dt);
-      if (c.napTime >= 1.14 || t >= this.inspectLimit) {
-        this.slept = true;
-        this.sleepWin = c.napTime >= 1.14;
-        this.event(this.sleepWin ? 'trick' : 'caught');
-        if (this.sleepWin) {
-          this.score += 240;
-          this.noise = 0;
-        } else this.bump = 1;
+    if (!this.runners.every((cat) => cat.card.slept)) {
+      for (const cat of this.runners) {
+        const card = cat.card;
+        if (card.slept) continue;
+        const curl = hiding(cat);
+        cat.napTime = curl ? cat.napTime + dt : 0;
+        if (cat === c) this.noise = damp(this.noise, curl ? 0 : 92, curl ? 2.1 : 1.2, dt);
+        if (cat.napTime >= 1.14 || t >= this.inspectLimit) {
+          card.slept = true;
+          card.sleepWin = cat.napTime >= 1.14;
+          this.event(card.sleepWin ? 'trick' : 'caught', { to: cat.i });
+          if (card.sleepWin) {
+            card.score += 240;
+            if (cat === c) this.noise = 0;
+          } else if (cat === c) this.bump = 1;
+        }
       }
     } else {
       if (t >= 2.653) this.verdictTime += dt;
-      if (!this.sleepWin) o.surprise = sin(clamp(this.verdictTime / 1.34) * PI);
-      if (!this.sleepWin && this.verdictTime >= 1.288 && this.verdictTime - dt < 1.288)
-        this.event('meow', { skin: this.skin });
+      if (!win) o.surprise = sin(clamp(this.verdictTime / 1.34) * PI);
+      if (!win && this.verdictTime >= 1.288 && this.verdictTime - dt < 1.288) {
+        const cat = this.runners.find((cat) => !cat.card.sleepWin);
+        this.event('meow', { skin: cat.id, p: cat });
+      }
       if (this.verdictTime > 2.352) {
         this.phase = 'result';
-        this.score += [0, 400, 245, 145, 75][this.finalRank];
+        for (const { card } of this.runners)
+          if (!card.dnf) card.score += [0, 400, 245, 145, 75][card.finalRank];
         this.event('result', { stats: this.summary() });
       }
     }
   }
-  summary() {
-    return {
-      map: this.map,
-      score: this.score,
-      rank: this.finalRank || this.rank,
-      time: this.elapsed,
-      skin: this.skin,
-      laps: this.laps,
-      level: this.level,
-      maxCombo: this.maxCombo,
-      broken: this.broken,
-      evaded: this.evaded,
-      over: this.over,
-      fish: this.fishCount,
-      clean: this.clean,
-      crashes: this.crashes,
-      jumps: this.jumps,
-      sleepWin: this.sleepWin,
-      stars: Math.min(
-        5,
-        1 +
-          (this.rank <= 3 ? 1 : 0) +
-          (this.rank === 1 ? 1 : 0) +
-          (this.sleepWin ? 1 : 0) +
-          (this.broken >= 3 ? 1 : 0)
-      ),
-    };
+  summary(c = this.player) {
+    return summary(this, c);
   }
-  step(dt, input = {}) {
+  step(dt, input = {}, others = []) {
     if (this.paused || this.phase === 'result' || this.phase === 'menu') return;
     if (mapId !== this.map) selectMap(this.map);
     this.time += dt;
     this.bump = Math.max(0, this.bump - dt * 2.28);
-    this.comboFlash = Math.max(0, this.comboFlash - dt);
+    for (const card of this.cards) card.comboFlash = Math.max(0, card.comboFlash - dt);
     if (this.phase === 'countdown') {
       this.countdown -= dt;
       const digit = Math.max(0, Math.ceil(this.countdown / 0.9));
@@ -1229,44 +1270,59 @@ export class Game {
       }
       if (this.countdown > 0.15) {
         this.pressed = {};
-        this.player.jumpQueue = 0;
+        for (const c of this.runners) c.jumpQueue = 0;
       }
       return;
     }
     if (this.phase === 'inspect') {
       this.dynamics.step(dt);
-      this.inspect(dt, input);
+      this.inspect(dt, input, others);
       this.solvePerson(dt);
       return;
     }
     this.elapsed += dt;
-    this.comboTime = Math.max(0, this.comboTime - dt);
-    if (!this.comboTime) this.combo = 0;
+    for (const card of this.cards) {
+      card.comboTime = Math.max(0, card.comboTime - dt);
+      if (!card.comboTime) card.combo = 0;
+    }
     this.noise = Math.max(0, this.noise - dt * 1.68);
     moveVacuums(this.robots, this.owner, dt);
     this.frenzy = Math.max(0, this.frenzy - dt);
     this.remoteCD = Math.max(0, this.remoteCD - dt);
     this.dynamics.step(dt);
-    if (this.tv) this.addNoise(5.8 * dt);
+    if (this.tv) this.addNoise(5.8 * dt, this.cats[this.tvOwner]);
     const race = this.mode === 'race',
       c = this.player;
     for (let cat of this.cats) {
       cat.beforeX = cat.x;
       cat.beforeZ = cat.z;
+      cat.beforeY = cat.y;
       this.advance(dt, cat);
       if (cat.finish > 0) {
         this.coast(cat, dt);
         continue;
       }
-      if (!race && cat === c) this.freeMove(dt, cat, input);
-      else this.raceMove(dt, cat, input);
+      socialTick(this, cat, dt);
+      const drive = cat === c ? input : others[cat.i] || {};
+      if (cat.human && cat !== c) {
+        cat.buttons = drive;
+        if (drive.jump) cat.jumpQueue = 0.19;
+      }
+      if (!race && cat.human) this.freeMove(dt, cat, drive);
+      else if (race || !visit(this, cat, dt)) this.raceMove(dt, cat, drive);
       this.physics(dt, cat);
+      recoil(cat, dt);
     }
+    // Evaluate every sweep against the same instant, after all actors
+    // have moved. The input order does not decide who can return a slap.
+    if (!race) resolvePaws(this);
+    for (const cat of this.cats) if (!cat.finish && cat.swipe > 0) this.strike(cat);
+    this.wasKeys = this.runners.some((q) => q.wasKeys);
     this.tickOwner(dt);
     this.solvePerson(dt);
     if (!race) {
       this.tryCatch();
-      watchNearby(this, dt);
+      for (const user of this.runners) watchNearby(this, dt, user);
     }
     resolveActors(this, dt);
     this.footfalls();
@@ -1280,19 +1336,8 @@ export class Game {
       this.room = current;
       this.event('room', { name: current });
     }
-    if (race) {
-      const before = this.rank;
-      this.rank = this.cats.reduce(
-        (n, other) => n + (other !== c && (other.s > c.s + 0.007 || other.finish > 0) ? 1 : 0),
-        1
-      );
-      if (before > this.rank && this.elapsed > 1.02) {
-        this.over++;
-        this.event('pass', { rank: this.rank });
-        this.award(32, '超车');
-      }
-      if (c.finish) this.finish();
-    }
+    if (race) updateOrder(this);
     this.pressed = {};
   }
 }
+exposeScore(Game);
