@@ -4,6 +4,16 @@ import { resolve } from 'node:path';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
+// Unload each isolated game (including audio and RTC) before asking the
+// browser to exit. Closing a whole process with live peers can stall on macOS.
+export async function closeBrowser(browser) {
+  try {
+    await Promise.all(browser.contexts().map((context) => context.close()));
+  } finally {
+    await browser.close();
+  }
+}
+
 export async function launchFirefox() {
   if (process.platform !== 'darwin') return firefox.launch({ headless: true });
   // Keep the test build's application data separate from the desktop
@@ -111,12 +121,12 @@ export async function open({
   try {
     await page.goto(url);
   } catch (err) {
-    await browser.close();
+    await closeBrowser(browser);
     throw err;
   }
   const shot = (name, opts = {}) =>
     page.screenshot({ path: '.shots/' + name + '.jpg', quality: 95, timeout: 12000, ...opts });
   const wait = (ms) => page.waitForTimeout(ms);
-  const close = () => browser.close();
+  const close = () => closeBrowser(browser);
   return { browser, page, errors, requests, shot, wait, close };
 }

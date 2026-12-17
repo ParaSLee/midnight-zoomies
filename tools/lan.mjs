@@ -235,7 +235,7 @@ export async function main(root = folder) {
   for (const a of list) console.log('同一 Wi-Fi  http://' + a + ':' + lan.port + '/');
   if (list.length) console.log(terminal.render(QRCode.create('http://' + list[0] + ':' + lan.port + '/')));
   else console.log('还没有找到局域网地址。请让电脑和手机连接同一 Wi-Fi。');
-  console.log('选择「好友联机」创建房间，再让朋友扫房间里的二维码。关闭此窗口或按 Ctrl+C 结束服务。');
+  console.log('选择「联机」创建房间，再让朋友扫房间里的二维码。关闭此窗口或按 Ctrl+C 结束服务。');
   if (process.argv.includes('--open')) {
     const url = 'http://127.0.0.1:' + lan.port + '/';
     const [cmd, ...args] =

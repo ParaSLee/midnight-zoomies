@@ -88,7 +88,7 @@ export function aimPaw(game, c) {
   let best = Infinity,
     aim = null;
   for (const q of game.cats) {
-    if (q === c || q.finish || dist(c, q) > 0.774 || Math.abs(q.y - c.y) > 0.31) continue;
+    if (q === c || q.finish || q.out || dist(c, q) > 0.774 || Math.abs(q.y - c.y) > 0.31) continue;
     const f = (c.x - q.x) * sn + (c.z - q.z) * cs;
     if (f < -0.107) continue;
     for (let i = 0; i < 3; i++) {
@@ -120,7 +120,8 @@ export function aimPaw(game, c) {
 }
 
 export function padHit(c, q, prev, pad) {
-  if (q === c || q.finish || q.guard > 0 || dist(c, q) > 0.811 || Math.abs(q.y - c.y) > 0.427) return false;
+  if (q === c || q.finish || q.out || q.guard > 0 || dist(c, q) > 0.811 || Math.abs(q.y - c.y) > 0.427)
+    return false;
   if (!openPath(origin(c), pad, 0.019)) return false;
   const dx = q.x - (q.beforeX ?? q.x),
     dz = q.z - (q.beforeZ ?? q.z),

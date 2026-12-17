@@ -470,16 +470,18 @@ export class Apartment extends Decor {
         this.o(a, 0x864526, 0, h + 0.002, 0, 0.032, 0.009, 0.032);
       }
     }
+    batch(p);
+    const line = (this.startLine = this.zone());
     const start = g.material({ tex: tex.checker(), type: 'FLAT', emission: 1.21 });
     start.polygonOffset = true;
     start.polygonOffsetFactor = -1;
     start.polygonOffsetUnits = -1;
-    plane(p, start, 0, 0.0008, lineZ, 4.65, 0.176, -hpi);
+    plane(line, start, 0, 0.0008, lineZ, 4.65, 0.176, -hpi);
     for (let s of [-1, 1]) {
-      this.b(p, 0xffb434, 0, 0.00045, lineZ + s * 0.127, 4.65, 0.001, 0.012, 0, 'glow');
-      g.glow(p, 0xffb344, s * 2.306, 0.024, lineZ, 0.56, 0.51);
+      this.b(line, 0xffb434, 0, 0.00045, lineZ + s * 0.127, 4.65, 0.001, 0.012, 0, 'glow');
+      g.glow(line, 0xffb344, s * 2.306, 0.024, lineZ, 0.56, 0.51);
     }
-    batch(p);
+    batch(line);
     this.vacuumModels = vacuumRoutes.map(() => {
       const a = this.zone();
       this.c(a, 0x23222b, 0, 0.081, 0, 0.326, 0.306, 0.146, 'metal', 36);
@@ -492,6 +494,7 @@ export class Apartment extends Decor {
     });
   }
   screens(game, t) {
+    this.startLine.visible = game.mode === 'race';
     this.rotors.forEach((rotor, i) => (rotor.rotation.y = -(1.09 + 0.3 * i) * t));
     this.pc.uniforms.surfaceTex.value = game.display === 'cat' ? this.pcMessage : this.pcOff;
     this.television.visible = game.tv;

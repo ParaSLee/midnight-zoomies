@@ -1,9 +1,9 @@
 {
   "name": "midnight-zoomies",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
-  "description": "午夜猫车 · 家庭猫咪障碍赛",
+  "description": "午夜猫车 · 猫咪大乱斗、猫王巡回赛与好友联机",
   "scripts": {
     "build": "node tools/build.mjs",
     "start": "node tools/serve.mjs",

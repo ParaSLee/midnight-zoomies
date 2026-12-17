@@ -97,7 +97,7 @@ for (const [id, profile] of maps.entries()) {
   test(
     profile.key + ' can be won with timed jumps and recovers from missed obstacles at both boundaries',
     () => {
-      const g = new Game();
+      const g = new Game(undefined, { classic: true });
       for (const steering of [-1, 1, null]) {
         g.reset('race', 0, 1, 1, id);
         const c = g.player,
@@ -128,7 +128,7 @@ for (const [id, profile] of maps.entries()) {
 
   test(profile.key + ' free-roam objectives are reachable by stick and button input alone', () => {
     const events = [];
-    const g = new Game((e) => events.push(e.type));
+    const g = new Game((e) => events.push(e.type), { classic: true });
     g.reset('free', 0, 1, 1, id);
     const c = g.player;
     const tick = (input = {}) => g.step(dt, input);
@@ -181,7 +181,7 @@ for (const [id, profile] of maps.entries()) {
   test(
     profile.key + ' owner follows the cat out and returns to bed without sliding or turning instantly',
     () => {
-      const g = new Game();
+      const g = new Game(undefined, { classic: true });
       g.reset('free', 0, 1, 1, id);
       const destinations = rooms.map(([a, b, c, d]) => ({ x: (a + b) / 2, z: (c + d) / 2 }));
       const start = standPoint(bed);

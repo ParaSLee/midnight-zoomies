@@ -99,6 +99,11 @@ export function buildHead(cat) {
   const g = cat.g;
   const groupHead = (cat.head = group(cat.root));
   groupHead.matrixAutoUpdate = false;
+  if (cat.id === 2) {
+    cat.sweep = { value: 0 };
+    return;
+  }
+  const curly = cat.id === 3;
   depth ??= muzzle(cat.rig.data);
   const geometry = new T.BufferGeometry();
   const positions = [],
@@ -118,7 +123,7 @@ export function buildHead(cat) {
           ? 0.016 + (i - 15) * 0.008 + random(-0.002, 0.002)
           : 0.0136 + col * 0.00387 + row * 0.00085 + random(-0.0007, 0.0007));
       const z = depth(x, y);
-      const len = brow ? random(0.026, 0.052) : random(0.066, 0.094) + col * 0.0041;
+      const len = (brow ? random(0.026, 0.052) : random(0.066, 0.094) + col * 0.0041) * (curly ? 0.496 : 1);
       const dy = brow ? random(0.029, 0.055) : -0.027 + row * 0.018 + col * 0.0025 + random(-0.007, 0.007);
       const dz = brow ? random(0.002, 0.025) : -0.031 + col * 0.014 + random(-0.012, 0.014);
       const arc = brow ? 0.004 : random(0.004, 0.013);
@@ -127,6 +132,12 @@ export function buildHead(cat) {
         V(x + side * len * 0.217, y + dy * 0.319 + arc * 0.55, z - 0.0062 + dz * 0.137),
         V(x + side * len * 0.612, y + dy * 0.716 + arc, z - 0.0092 + dz * 0.489),
         V(x + side * len, y + dy, z + dz),
+        ...(curly
+          ? [
+              V(x + side * len * 1.071, y + dy - 0.007, z + dz - 0.003),
+              V(x + side * len * 0.948, y + dy - 0.011, z + dz - 0.006),
+            ]
+          : []),
       ]);
       strand(path, positions, tangents, uv, index);
       if (!brow) follicles.push(new T.SphereGeometry(0.000555, 6, 4).translate(x, y, z - 0.00095));

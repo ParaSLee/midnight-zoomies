@@ -18,7 +18,7 @@ function pair(mode = 'free', map = 0, ids = [4, 5], seat = 1, laps = 1) {
     [a, 0],
     [b, seat],
   ])
-    g.reset(mode, ids[0], laps, 1, map, ids, i);
+    g.reset(mode, ids[0], laps, 1, map, ids, i, { classic: true });
   return { a, b, events, sync: () => restore(b, wire(snapshot(a))) };
 }
 

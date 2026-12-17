@@ -18,10 +18,12 @@ const catKeys = [
   'stumble',
   'land',
   'speak',
+  'fluff',
+  'windup',
   'attention',
   'lift',
 ];
-const poseKeys = ['age', 'arch', 'pin', 'jaw', 'stamp', 'groom', 'flinch', 'twist', 'blink'];
+const poseKeys = ['age', 'arch', 'pin', 'jaw', 'stamp', 'groom', 'flinch', 'twist', 'blink', 'offer'];
 const personKeys = ['x', 'z', 'sit', 'stand'];
 const cleanerKeys = ['x', 'z'];
 
@@ -77,6 +79,8 @@ export class FrameBlend {
     };
     const view = (this.view = Object.create(game));
     view.cats = game.cats.map((c) => copy(c, catKeys));
+    if (game.field) view.field = copy(game.field, ['px', 'pz', 'travel']);
+    if (game.outing) view.outing = copy(game.outing, ['px', 'py', 'pz'], 'lift');
     view.player = view.cats[game.player.i];
     view.robots = game.robots.map((robot) => copy(robot, cleanerKeys));
     view.owner = copy(game.owner, personKeys, 'yaw');

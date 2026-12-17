@@ -114,6 +114,7 @@ export function summary(game, c) {
     clean: card.clean,
     crashes: card.crashes,
     jumps: card.jumps,
+    classic: game.classic,
     sleepWin: card.sleepWin,
     dnf: card.dnf,
     stars: card.dnf
@@ -121,7 +122,7 @@ export function summary(game, c) {
       : 1 +
         (card.rank <= 3 ? 1 : 0) +
         (card.rank === 1 ? 1 : 0) +
-        (card.sleepWin ? 1 : 0) +
+        ((game.classic ? card.sleepWin : card.crashes < 2 * game.laps) ? 1 : 0) +
         (card.broken >= 3 ? 1 : 0),
   };
 }

@@ -35,7 +35,7 @@ export class Foley {
     const dx = p.x - c.x,
       dz = p.z - c.z;
     const r = Math.hypot(dx, dz);
-    const direction = g.mode === 'free' ? g.cameraYaw : c.angle;
+    const direction = g.mode === 'race' ? c.angle : g.cameraYaw;
     const side = (cos(direction) * dx - sin(direction) * dz) / (r + 0.36);
     const out = this.pans[clamp(4 + Math.round(side * 4), 0, 8)];
     return { out, volume: 1 / (1 + 0.306 * r + 0.043 * r * r) };

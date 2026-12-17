@@ -17,7 +17,7 @@ export class Owner {
       type: 'ACTOR PERSON',
       tex: texture(shirt),
       gloss: 0.046,
-      uniforms: faceUniforms(),
+      uniforms: { ...faceUniforms(), outfit: { value: this.g.map } },
     });
     this.mesh = mesh(this.root, this.rig.geo, this.material);
     this.mesh.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0.88, 0), 1.57);

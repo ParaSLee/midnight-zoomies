@@ -32,7 +32,9 @@ export async function bundle(dev = false, lite = false) {
       define: { __DEV__: JSON.stringify(dev), __LITE__: JSON.stringify(lite) },
     }),
     read('src/shell.html'),
-    Promise.all(['src/style.css', 'src/net/room.css'].map(read)).then((styles) => styles.join('\n')),
+    Promise.all(['src/style.css', 'src/net/room.css', 'src/arcade.css'].map(read)).then((styles) =>
+      styles.join('\n')
+    ),
     read('node_modules/three/LICENSE'),
     read('node_modules/cannon-es/LICENSE'),
     read('licenses/fflate.txt'),

@@ -5,6 +5,7 @@ import { V } from './graphics.js';
 import { swipeDuration } from './gait.js';
 import { coats } from './coats.js';
 import { Cat } from './cat.js';
+import { Arena } from './arena.js';
 import { Flair } from './flair.js';
 import { Apartment } from './apartment.js';
 import { Things } from './things.js';
@@ -40,6 +41,7 @@ export class Director {
     this.g = g;
     this.loadMap();
     this.flair = new Flair(g);
+    this.arena = new Arena(g);
     this.cats = coats.map((_, i) => new Cat(g, i));
     this.cam = g.camera;
     for (const cat of this.cats) cat.furs.forEach((o) => o.layers.enable(1));
@@ -113,6 +115,7 @@ export class Director {
     this.lastYaw = game.cameraYaw;
     this.snap = true;
     this.camS = this.sprint = this.impact = this.kick = this.up = 0;
+    this.duoX = this.duoZ = this.fitFov = 0;
     for (const cat of this.cats) cat.show(false);
     this.things.reset(game);
   }
@@ -173,7 +176,10 @@ export class Director {
     const theta = m.pan + 0.217 * opening + 0.053 * sin(0.474 * t) * this.shake + 0.057 * pan;
     const phi = m.lift + lift * 0.047 + 0.017 * cos(t * 0.539) * this.shake - 0.038 * opening;
     const size = portrait ? clamp(0.864 / asp, 1.76, 2.56) : mix(1.34, 1, fit);
-    const focus = m.range * size + 0.139 * opening + 0.011 * cos(t * 0.47) * this.shake;
+    const focus =
+      (m.range + (game.skin === 2 ? 0.066 : game.skin === 3 ? 0.034 : 0)) * size +
+      0.139 * opening +
+      0.011 * cos(t * 0.47) * this.shake;
     const distance = focus + 0.047;
     cam.position.set(
       pivot.x + distance * sin(theta) * cos(phi),
@@ -236,6 +242,7 @@ export class Director {
         weight = 0;
       if (
         this.shake &&
+        !game.field &&
         !this.manual &&
         !game.replay &&
         c.nap < 0.1 &&
@@ -265,11 +272,29 @@ export class Director {
     this.camS = dampAngle(this.camS, yaw, inspecting ? 4.6 : race ? 8.4 : 19, dt);
     this.sprint = damp(this.sprint, (c.boosting || game.frenzy > 0) && c.speed > 2.5 ? 1 : 0, 6.12, dt);
     const pitch = race ? 0 : game.pitch;
-    const baseHeight = faceCam ? 0.459 : standing ? 0.598 : race ? 0.573 : 0.728;
-    let distance = standing ? 1.75 : race ? 1.55 : 1.562;
-    let speedFov = (race ? 55 : 58) + this.sprint * 7;
+    const duel = game.mode === 'duel';
+    const wideFight = game.field
+      ? Math.max(...game.cats.map((q) => (q.out ? 0 : step(1.18, 2.87, dist(c, q)))))
+      : 0;
+    const baseHeight = game.field
+      ? (portrait ? (duel ? 1.29 : 1.817) : duel ? 0.84 : 1.14) + wideFight * 0.638
+      : faceCam
+        ? 0.459
+        : standing
+          ? 0.598
+          : race
+            ? 0.573
+            : 0.728;
+    let distance = game.field
+      ? (duel ? 1.128 : 1.38) + wideFight * 0.416
+      : standing
+        ? 1.75
+        : race
+          ? 1.55
+          : 1.562;
+    let speedFov = (game.field ? (duel ? 53 : 60) + wideFight * 3 : race ? 55 : 58) + this.sprint * 7;
     if (standing) speedFov = 54;
-    if (faceCam && !standing) {
+    if (faceCam && !standing && !game.field) {
       speedFov = 51 + this.sprint * 4;
       distance = 1.41;
     }
@@ -291,8 +316,13 @@ export class Director {
       const o = game.owner,
         d = dist(o, c);
       const gaze = -((o.x - c.x) * sn + (o.z - c.z) * cs) / Math.max(0.01, d);
-      const watching = (1 - step(2.81, 5.06, d)) * step(0.28, 0.88, gaze) * (1 - step(0.24, 0.53, pitch));
-      const rise = watching * (0.137 + o.sit * 0.268 + o.stand * 0.181) * (1 - step(0.1, 1.08, c.y));
+      const watching = game.noOwner
+        ? 0
+        : (1 - step(2.81, 5.06, d)) * step(0.28, 0.88, gaze) * (1 - step(0.24, 0.53, pitch));
+      const rise =
+        watching *
+        (game.outing ? (portrait ? 0.261 : 0.302) : 0.137 + o.sit * 0.268 + o.stand * 0.181) *
+        (1 - step(0.1, 1.08, c.y));
       this.frameOwner = this.snap ? rise : damp(this.frameOwner, rise, 7.3, dt);
       targetY += this.frameOwner;
       originY += this.frameOwner * 0.26;
@@ -316,8 +346,42 @@ export class Director {
       const fit = (2 * Math.atan(1.204 / (Math.max(0.339, cam.aspect) * (distance - 0.341))) * 180) / PI;
       speedFov = portrait ? Math.max(62, fit) : 56;
     }
-    const cx = inspecting ? 0.089 : c.x;
-    let cz = c.z;
+    let cx = inspecting ? 0.089 : c.x,
+      cz = c.z;
+    if (game.field) {
+      // Frame the active exchange. A cat running along the rail must
+      // remain visible even if the other three are across the room.
+      const tight = clamp((0.97 - cam.aspect) * 2.1);
+      const bx = game.field.x - c.x,
+        bz = game.field.z - c.z;
+      let ox = duel ? 0 : bx * 0.43,
+        oz = duel ? 0 : bz * 0.42,
+        mass = duel ? 1.19 : 1.57;
+      for (const q of game.cats) {
+        if (q === c) continue;
+        const w = (duel ? 1 : 1 - step(0.77, 2.03, dist(c, q))) * (q.out ? 0.3 : 1);
+        ox += w * (q.x - c.x);
+        oz += w * (q.z - c.z);
+        mass += w;
+      }
+      const capX = mix(0.922, duel ? 0.385 : 0.375, tight);
+      const dx = clamp(ox / mass, -capX, capX);
+      const dz = clamp(oz / mass, duel ? -0.324 : -0.489, 0.545);
+      this.duoX = this.snap ? dx : damp(this.duoX, dx, 12, dt);
+      this.duoZ = this.snap ? dz : damp(this.duoZ, dz, 12, dt);
+      cx += this.duoX;
+      cz += this.duoZ;
+      targetY += portrait ? 0.063 : 0.012;
+      if (portrait) {
+        speedFov += tight * (duel ? 2 : 4);
+        distance += tight * wideFight * 0.196;
+      }
+    }
+    if (game.outing) {
+      const attentive = this.frameOwner * 3;
+      originY += attentive * (portrait ? 0.54 : 0.41);
+      distance += attentive * 0.184;
+    }
     // A seated figure on the circuit is cleared by the high arc over
     // the mattress below. Only a mobile person needs a shorter boom.
     if (!race && game.owner.stand > 0.4 && dist(c, game.owner) < distance + 1.4) {
@@ -385,8 +449,39 @@ export class Director {
     this.reaction = reaction;
     let focalLength = this.fov;
     let defocus = 0;
+    if (game.field) {
+      // Look ahead to the actual frustum after clearing furniture. A
+      // retreating rival fades out of the fit rather than snapping the zoom.
+      const { x, y, z } = this.position;
+      const ax = this.look.x - x,
+        ay = this.look.y - y,
+        az = this.look.z - z;
+      const len = Math.hypot(ax, ay, az),
+        flat = Math.max(0.001, Math.hypot(ax, az));
+      const rightX = -az / flat,
+        rightZ = ax / flat,
+        upY = flat / len;
+      const base = Math.tan((focalLength * PI) / 360);
+      let needed = base;
+      for (const q of game.cats) {
+        if (q.out) continue;
+        const weight = 1 - step(1.045, duel ? 2.43 : 1.87, dist(q, c));
+        if (!weight) continue;
+        const px = q.x - x,
+          py = q.y + 0.222 - y,
+          pz = q.z - z;
+        const depth = Math.max(0.25, (px * ax + py * ay + pz * az) / len);
+        const horiz = Math.abs(px * rightX + pz * rightZ) + 0.163;
+        const vert = Math.abs(upY * py - ((px * ax + pz * az) * ay) / (flat * len)) + 0.153;
+        const span = Math.max(horiz / (cam.aspect * 0.896), vert / 0.673) / depth;
+        needed = Math.max(needed, mix(base, span, weight));
+      }
+      const minFov = clamp((2 * Math.atan(needed) * 180) / PI, focalLength, portrait ? 89 : 79);
+      this.fitFov = this.snap ? minFov : damp(this.fitFov, minFov, minFov > this.fitFov ? 15.5 : 3.43, dt);
+      focalLength = Math.max(focalLength, this.fitFov);
+    }
     const time = game.elapsed - (1 - (game.blend ?? 1)) / 90;
-    const q = this.cinema && !standing && !inspecting && this.movie.at(time, c);
+    const q = this.cinema && !standing && !inspecting && this.movie.at(time, c, game, cam.aspect);
     const shot = q?.shot ?? null;
     if (this.shot !== shot) g.previousTime = -1;
     this.shot = shot;
@@ -395,7 +490,7 @@ export class Director {
       this.look.set(q.tx, q.ty, q.tz);
       focalLength = Math.max(
         q.fov,
-        (2 * Math.atan((Math.tan((q.fov * PI) / 360) * 1.21) / cam.aspect) * 180) / PI
+        (2 * Math.atan((Math.tan((q.fov * PI) / 360) * (game.field ? 0.975 : 1.21)) / cam.aspect) * 180) / PI
       );
       g.post.lens.value = this.position.distanceTo(this.look) - 0.046;
       defocus = clamp(g.target.height * 0.00619, 2, 7.29);
@@ -484,7 +579,8 @@ export class Director {
         ? intruder || (d < 0.219 && Math.abs(y - dy) < 0.21)
         : this.shot
           ? intruder || (d < 0.416 && Math.abs(y - dy) < 0.38)
-          : !this.closeUp &&
+          : !game.field &&
+            !this.closeUp &&
             !me &&
             ((d < 0.84 && sep > 0.39) || (between > 0.28 && lateral < 0.249 && d < this.boom - 0.18)) &&
             Math.abs(c.y - game.player.y) < 0.51;
@@ -519,10 +615,7 @@ export class Director {
       const vt = game.verdictTime;
       const peek = react && game.sleepWin ? step(1.261, 1.554, vt) * (1 - step(2.067, 2.326, vt)) : 0;
       const call = react && !game.sleepWin ? step(1.288, 1.466, vt) * (1 - step(1.793, 2.02, vt)) : 0;
-      const speaking = Math.max(
-        call,
-        clamp(sin((c.speak / (!me && game.mode === 'free' ? 0.55 : 0.87)) * PI) * 1.27)
-      );
+      const speaking = Math.max(call, c.act.jaw);
       const ready = idle ? 0.09 : 0;
       let look = idle ? 0.118 * sin(t * 3.2 + c.i * 2.1) : 0;
       if (this.closeUp && me) look = 0.055 - 0.29 * step(0, 0.63, t);
@@ -536,6 +629,11 @@ export class Director {
       cat.pose({
         time: t,
         action: c.act,
+        fluff: c.fluff,
+        sprawl:
+          game.field && c.out
+            ? (c.i % 2 ? 1 : -1) * step(2.208, 1.796, c.out) * step(0.078, 0.525, c.out)
+            : 0,
         aim: c.aim,
         phase: c.phase,
         terrain: cat.stance.begin(game, c),
@@ -552,7 +650,7 @@ export class Director {
         look,
         sleep: c.nap,
         peek,
-        speak: c.response?.kind === 'wu' ? c.act.jaw : Math.max(speaking, c.act.jaw),
+        speak: speaking,
         swipe: c.swipe > 0 ? 1 - c.swipe / swipeDuration : 0,
         stumble: clamp(c.stumble / 0.42),
         up: Math.min(
@@ -585,7 +683,9 @@ export class Director {
     }
     this.home.compress(game);
     this.home.robots(game.robots);
+    this.arena.frame(game, this.home, t, !!this.photo);
     this.home.screens(game, t);
+    this.owner.root.visible = !game.noOwner;
     this.owner.pose(game.owner, game.person, bed, t, game.mode === 'free' ? game.player : null, game.player);
     this.things.update(game, t, dt, this.faceCam, !!this.photo || this.cinema);
     this.flair.frame(game, t, dt, this.photo ? 0 : this.sprint * this.shake);

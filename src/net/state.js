@@ -1,20 +1,24 @@
 import { bed, room, solids } from '../level.js';
 import { clamp } from '../math.js';
-import { taskList } from '../game.js';
+import { fighterFields } from '../battle.js';
+import { activityFields } from '../outing.js';
+import { clips, voiceChoice } from '../voices.js';
 import { scorecard } from '../score.js';
 
 // The room owner is the only simulator. A complete render snapshot repairs
 // dropped frames, joins after a reconnect and differences in physics engines.
 // Arrays keep field names off the wire. Quantise transforms, never race times.
-export const version = 3;
+export const version = 4;
 const names = (s) => s.split(' ');
 const scene = names(
   'time elapsed countdown countDigit frenzy noise tv remoteCD loud bump wakeCount evaded allDone staged transition finishTime inspectTime verdictTime wasKeys deadline restoredLap'
 );
+const fieldKeys = names('travel round px pz dx dz angle delay last echo beat holder ending');
 const body = names(
-  'x y z angle s lane side lean phase speed travel ground floor vy jump land nap napTime stumble speak swipe contact attention lift stamina boosting boostLock startled listen guard daze ride finish onOwner claws'
+  'x y z angle s lane side lean phase speed travel ground floor vy jump land nap napTime stumble speak line lineRate swipe contact attention lift stamina boosting boostLock startled listen guard daze ride finish onOwner claws'
 );
-const pose = names('age arch pin jaw stamp groom flinch twist blink');
+body.push(...fighterFields);
+const pose = names('age arch pin jaw stamp groom flinch twist blink offer');
 const claw = names('leg side x y z target clap');
 const person = names(
   'x z yaw sit stand speed cycle turning yawRate motion recoil crouch fooled checking observed observe gesture arm reach hold surprise time target caughtCD hz'
@@ -22,9 +26,9 @@ const person = names(
 const footwork = names('motion yawRate turning speed hz cycle');
 const robot = names('x z vx vz angle phase dir pause');
 const scores = Object.keys(scorecard()).filter((k) => k !== 'lapTimes');
-const tasks = taskList.map((t) => t.key);
+const jobKeys = (g) => g.jobs.map((t) => t.key);
 const phases = ['countdown', 'playing', 'inspect', 'result'];
-const ownerModes = names('asleep rise stand chase home return rest inspect');
+const ownerModes = names('asleep rise stand chase home return rest inspect play');
 const displays = ['clock', 'cat'];
 const quant = (v) => (typeof v === 'number' ? Math.round(v * 10000) / 10000 : +!!v);
 const take = (obj, keys) => keys.map((k) => quant(obj[k]));
@@ -64,6 +68,7 @@ export function snapshot(g) {
       quant(p.angle),
       +p.shattered,
       +p.spill,
+      +p.scored,
     ]);
   }
   return [
@@ -80,7 +85,7 @@ export function snapshot(g) {
       c.finish,
     ]),
     g.cards.map((card) => take(card, scores)),
-    take(g.tasks, tasks),
+    take(g.tasks, jobKeys(g)),
     [
       ownerModes.indexOf(o.mode),
       take(o, person),
@@ -91,6 +96,8 @@ export function snapshot(g) {
     g.fish.map((f) => +f.taken).join(''),
     movable,
     g.elapsed,
+    g.field ? take(g.field, fieldKeys) : null,
+    g.outing ? take(g.outing, activityFields) : null,
   ];
 }
 
@@ -111,6 +118,8 @@ export function restore(g, data) {
   assign(g, scene, state);
   g.phase = phases[phase];
   g.elapsed = elapsed;
+  if (g.field) assign(g.field, fieldKeys, data[12]);
+  if (g.outing) assign(g.outing, activityFields, data[13]);
   g.display = displays[display] || 'clock';
   if (g.restoredLap !== lastLap) g.dynamics.reset();
   for (const c of g.cats) {
@@ -126,7 +135,7 @@ export function restore(g, data) {
     c.finish = finish;
   }
   for (let i = 0; i < cards.length; i++) assign(g.cards[i], scores, cards[i]);
-  assign(g.tasks, tasks, checklist);
+  assign(g.tasks, jobKeys(g), checklist);
   g.room = room(g.player.x, g.player.z);
   const o = g.owner;
   o.mode = ownerModes[human[0]] || 'asleep';
@@ -139,8 +148,8 @@ export function restore(g, data) {
   for (let i = 0; i < robots.length; i++) assign(g.robots[i], robot, robots[i]);
   for (let i = 0; i < treats.length; i++) g.fish[i].taken = treats[i] === '1';
   for (const values of items) {
-    const [id, x, y, z, qx, qy, qz, qw, angle, shattered, spill] = values;
-    if (!Number.isInteger(id) || !g.props[id] || values.length !== 11 || !values.every(Number.isFinite))
+    const [id, x, y, z, qx, qy, qz, qw, angle, shattered, spill, scored] = values;
+    if (!Number.isInteger(id) || !g.props[id] || values.length !== 12 || !values.every(Number.isFinite))
       continue;
     const p = g.props[id],
       b = g.dynamics.bodies[id];
@@ -153,7 +162,16 @@ export function restore(g, data) {
       b.previousPosition.copy(b.position);
       b.previousQuaternion.copy(b.quaternion);
     }
-    Object.assign(p, { x, y, z, angle, broken: true, shattered: !!shattered, spill: !!spill });
+    Object.assign(p, {
+      x,
+      y,
+      z,
+      angle,
+      broken: true,
+      shattered: !!shattered,
+      spill: !!spill,
+      scored: !!scored,
+    });
   }
 }
 
@@ -167,7 +185,13 @@ export function encodeInput(c, down, yaw = 0) {
     (c.nap ? 4 : 0) |
     (down.jump ? 8 : 0) |
     (down.paw ? 16 : 0) |
-    (down.meow ? 32 : 0);
+    (down.meow ? 32 : 0) |
+    (down.chatter ? 64 : 0) |
+    (c.meowHeld ? 128 : 0) |
+    (c.chatterHeld ? 256 : 0) |
+    (c.pawHeld ? 512 : 0) |
+    (down.dodge ? 1024 : 0) |
+    (voiceChoice(c.voice) << 11);
   return [quant(value(c.x)), quant(value(c.z)), bits, quant(Math.atan2(Math.sin(yaw), Math.cos(yaw)))];
 }
 export function readInput(data, previous = {}) {
@@ -180,17 +204,23 @@ export function readInput(data, previous = {}) {
     boost: !!(b & 1),
     brake: !!(b & 2),
     nap: !!(b & 4),
-    jump: !!(b & 8) || !!previous.jump,
-    paw: !!(b & 16) || !!previous.paw,
-    meow: !!(b & 32) || !!previous.meow,
+    jump: !!(b & 8) || !!previous?.jump,
+    paw: !!(b & 16) || !!previous?.paw,
+    meow: !!(b & 32) || !!previous?.meow,
+    chatter: !!(b & 64) || !!previous?.chatter,
+    dodge: !!(b & 1024) || !!previous?.dodge,
+    meowHeld: !!(b & 128),
+    chatterHeld: !!(b & 256),
+    pawHeld: !!(b & 512),
+    voice: voiceChoice(b >>> 11),
   };
 }
 
 const events = names(
-  'step count go jump land hit wake lap fish brush pass frenzy finish trick caught break chain swipe hiss meow keyboard bed answer chorus slap huff stamp spring groom touch chew tease task all award tv scatter spill clink shoe resetProps clap'
+  'step count go jump land hit wake lap fish brush pass frenzy finish trick caught break chain swipe hiss meow keyboard bed answer chorus slap huff stamp spring groom touch chew tease task all award tv scatter spill clink shoe resetProps clap voice damage arena bumpArena sidestep knockout playWin returnBall stolen whistle clash flurry'
 );
 const details = names(
-  'to points strength angle digit lap rank speed hard rear count skin counter attacker other me on byPaw soft near challenge'
+  'to points strength angle digit lap rank speed hard rear count skin counter attacker other me on byPaw soft near challenge line rate source amount power armored'
 );
 const words = names('what surface kind');
 export function encodeEvent(g, e) {
@@ -198,7 +228,7 @@ export function encodeEvent(g, e) {
   if (code === -1) return null;
   const fields = {};
   for (const key of [...details, ...words]) if (e[key] !== undefined) fields[key] = e[key];
-  if (e.task) fields.task = tasks.indexOf(e.task.key);
+  if (e.task) fields.task = jobKeys(g).indexOf(e.task.key);
   if (e.prop) fields.prop = e.prop.id;
   if (e.ob) fields.ob = obstacle(g, e.ob);
   if (e.p) fields.p = g.cats.includes(e.p) ? e.p.i : take(e.p, ['x', 'y', 'z']);
@@ -206,9 +236,11 @@ export function encodeEvent(g, e) {
 }
 
 const actorEvents = new Set(
-  names('step brush swipe meow answer chorus slap huff stamp spring groom touch chew clap')
+  names(
+    'step brush swipe meow answer chorus slap huff stamp spring groom touch chew clap voice damage arena bumpArena sidestep knockout playWin returnBall stolen clash flurry'
+  )
 );
-const vocalEvents = new Set(names('slap answer meow chew touch huff'));
+const vocalEvents = new Set(names('slap answer meow chew touch huff voice'));
 export function decodeEvent(g, payload) {
   if (!Array.isArray(payload) || payload.length !== 2) return;
   const [code, fields] = payload;
@@ -226,7 +258,7 @@ export function decodeEvent(g, payload) {
   if (e.to >= 0 && e.to !== g.player.i) return;
   for (const key of words) if (typeof fields[key] === 'string') e[key] = fields[key].slice(0, 42);
   if (e.skin !== undefined && !g.cats.some((c) => c.id === e.skin)) return;
-  if (Number.isInteger(fields.task)) e.task = taskList[fields.task];
+  if (Number.isInteger(fields.task)) e.task = g.jobs[fields.task];
   if (Number.isInteger(fields.prop)) e.prop = g.props[fields.prop];
   if (Number.isInteger(fields.ob)) e.ob = resolve(g, fields.ob);
   if (Array.isArray(fields.p)) {
@@ -238,8 +270,25 @@ export function decodeEvent(g, payload) {
   // Don't feed one to the animation or sound code in place of a runner.
   if (actorEvents.has(e.type) && !g.cats.includes(e.p)) return;
   if (vocalEvents.has(e.type) && e.skin !== e.p?.id) return;
+  if (e.line !== undefined) {
+    const clip = Number.isInteger(e.line) && clips[e.line];
+    if (
+      !clip ||
+      !g.cats.includes(e.p) ||
+      e.p.id !== e.skin ||
+      (clip.role >= 0 && clip.role !== e.skin) ||
+      !Number.isFinite(e.rate) ||
+      e.rate < 0.55 ||
+      e.rate > 2
+    )
+      return;
+  } else if (['meow', 'answer', 'voice', 'huff', 'chew'].includes(e.type)) return;
   if (e.type === 'slap' && (!g.cats[e.attacker] || e.p.i === e.attacker)) return;
-  if ((e.type === 'clap' || e.type === 'spring') && (!g.cats[e.other] || e.other === e.p.i)) return;
+  if (
+    (e.type === 'clap' || e.type === 'clash' || e.type === 'spring') &&
+    (!g.cats[e.other] || e.other === e.p.i)
+  )
+    return;
   if (e.type === 'step') e.me = e.p === g.player;
   if (
     (e.type === 'hit' && !e.ob) ||

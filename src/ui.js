@@ -1,8 +1,16 @@
 import { icon, logo, face, photo } from './art.js';
 import { coats } from './coats.js';
+import { target, surpassed } from './challenge.js';
+import { skillById } from './tour.js';
+import { tourDoor, tourResult } from './tour-ui.js';
+import { clips } from './voices.js';
+import { arenaList, leaderboard } from './battle.js';
+import { instruments, combatUpdate, fightEvent, paintHits, resultBoard } from './match-ui.js';
 import { canMeet, offering } from './social.js';
 import { aimPaw, openPath } from './impact.js';
-import { taskList, difficulty, resident } from './game.js';
+import { activityNames } from './outing.js';
+import { guide, drawTrail, activityTip, ownerLine } from './guide.js';
+import { difficulty, resident } from './game.js';
 import { clamp, mod, timeText, dist, PI } from './math.js';
 import {
   rooms,
@@ -47,15 +55,17 @@ export class UI {
     this.root.innerHTML = `
       <div id="menu" class="menu">
         <div class="shade"></div>
-        <div class="menuTools">${tool('volume', 'vol', '声音开关')}${tool('help', 'help', '玩法说明')}${tool('settings', 'gear', '游戏设置')}${document.documentElement.requestFullscreen ? tool('full', 'full', '全屏') : ''}</div>
+        <div class="menuTools"><button class="tool voiceDoor" data-cmd="voices" title="猫语库 (V)">${icon('noise')}猫语库</button>${tool('volume', 'vol', '声音开关')}${tool('help', 'help', '玩法说明')}${tool('settings', 'gear', '游戏设置')}${document.documentElement.requestFullscreen ? tool('full', 'full', '全屏') : ''}</div>
         <div class="menuBody">
           <h1>${logo()}</h1>
           <div class="modes">
             <button type="button" class="mapSelect" data-cmd="maps" id="selectMap" aria-label="选择地图"></button>
-            ${action('race', 'flag', '开始竞速', true)}
+            <div class="fightModes">${action('battle', 'claw', '猫咪大乱斗', true, false)}${action('duel', 'bolt', '单挑', false, false)}</div>
+            <button id="tourDoor" class="tourDoor" data-cmd="tour"></button>
             <div class="sideModes">
-              ${action('free', 'compass', '自由探索', false, false)}
-              ${action('net', 'group', '好友联机', false, false)}
+              ${action('race', 'flag', '竞速', false, false)}
+              ${action('free', 'compass', '探索', false, false)}
+              ${action('net', 'group', '联机', false, false)}
             </div>
           </div>
         </div>
@@ -86,6 +96,17 @@ export class UI {
       .forEach((b, i) => b.setAttribute('aria-pressed', i === id ? 'true' : 'false'));
     $('currentCat').textContent = coats[id].name;
     $('breed').textContent = coats[id].breed;
+    this.badges();
+  }
+  badges() {
+    $('tourDoor').innerHTML = tourDoor(this.settings);
+    const card = this.settings.records['arena' + this.settings.skin];
+    const best = this.settings.records[recordKey(this.settings)];
+    $('record').innerHTML = Number.isSafeInteger(card?.wins)
+      ? `${icon('cup')}<span>擂台胜场</span><b>${card.wins}</b>`
+      : best
+        ? `${icon('flag')}<span>最佳竞速</span><b>${timeText(best)}</b>`
+        : '';
   }
   sound() {
     let b = this.root.querySelector('[data-cmd="volume"]');
@@ -99,7 +120,7 @@ export class UI {
       const best = s.records[recordKey({ ...s, map: i })];
       return `<button type="button" class="location" data-cmd="map-${i}" aria-pressed="${s.map === i}">${photo(i)}
       <span class="timeOfDay">${m.time}</span>
-      <span class="sceneName"><b>${m.name}</b><span>${m.location} · ${m.label} · ${m.metres} m</span></span>
+      <span class="sceneName"><b>${m.name}</b><span>${m.location} · ${arenaList[i].name}</span></span>
       ${best ? '<small>' + icon('cup') + timeText(best) + '</small>' : ''}
       ${s.map === i ? '<i>' + icon('check') + '</i>' : ''}</button>`;
     });
@@ -109,11 +130,10 @@ export class UI {
     const m = maps[this.settings.map];
     $('selectMap').innerHTML =
       photo(this.settings.map) +
-      `<span class="currentPlace"><b>${m.name}</b><span>${m.location} · ${m.metres} m</span></span><span class="change">切换地图</span>` +
+      `<span class="currentPlace"><b>${m.name}</b><span>${m.location} · ${arenaList[this.settings.map].name}</span></span><span class="change">切换地图</span>` +
       icon('next');
     $('selectMap').setAttribute('aria-label', '切换地图，当前为' + m.name);
-    const best = this.settings.records[recordKey(this.settings)];
-    $('record').innerHTML = best ? `${icon('cup')}<span>最佳成绩</span><b>${timeText(best)}</b>` : '';
+    this.badges();
   }
   fullscreen() {
     const btn = this.root.querySelector('[data-cmd="full"]');
@@ -147,27 +167,27 @@ export class UI {
   }
   help(back = 'close') {
     const intro = this.touch
-      ? '竞速时猫咪会自动跑。左下方按住任意空白处都能控制方向。自由探索时，右手滑动转视角，双击空白处回正。'
-      : '竞速时会自动沿赛道奔跑。自由探索时按住鼠标拖动视角，按 Q 回到猫咪身后。';
+      ? '靠近对手，按住挥爪连打。左下推摇杆移动，推过外圈冲刺。探索时右手滑动转视角，双击回正。'
+      : '靠近对手，按住 E 连打。竞速自动前进，A / D 横移。探索时鼠标拖动转视角，Q 回正。';
     const bindings = this.touch
       ? [
-          ['左右推', '闪避'],
-          ['向下推', '减速'],
+          ['推摇杆', '移动'],
+          ['闪避', '躲开一击'],
           ['按住', '冲刺'],
           ['轻点', '跳跃'],
           ['轻点', '挥爪'],
-          ['轻点', '喵叫'],
-          ['按住', '装睡'],
+          ['按住叫阵', '连喊老吴'],
+          ['按住内个', '连喊内个'],
           ['右上角', '暂停'],
         ]
       : [
-          ['A/D', '竞速闪避'],
+          ['C', '战斗闪避'],
           ['W/A/S/D', '自由移动'],
           ['Shift', '按住冲刺'],
           ['空格', '跳跃'],
           ['E', '挥爪'],
-          ['F', '喵叫'],
-          ['C', '按住装睡'],
+          ['F / R', '老吴 / 内个'],
+          ['V', '猫语库'],
           ['Esc', '暂停'],
         ];
     this.panel(
@@ -178,10 +198,11 @@ export class UI {
         ${bindings.map((pair) => binding(...pair)).join('')}
       </div>
       <div class="tips">
-        <div>${icon('fish')}<span>小鱼干补充体力。${this.touch ? '竞速时向上推摇杆也能冲刺，自由探索时把摇杆推过外圈即可加速。' : '竞速时按住 W 也可冲刺，按 S 减速。'}</span></div>
-        <div>${icon('claw')}<span>贴近同伴的正面或侧面挥爪。它可能回拍！面对面同时伸爪，试试击掌。也可以拍落桌上的物件。</span></div>
-        <div>${icon('chat')}<span>对附近的猫喵叫，听它们接着喊「老吴」。隔墙听不见。</span></div>
-        <div>${icon('sleep')}<span>在${room(bed.x, bed.z)}跳上床，或在床边喵叫来吵醒${resident()}。冲线后按住装睡。</span></div>
+        <div>${icon('cup')}<span>普通对战先击倒 3 次就赢。75 秒到时，按击倒、伤害和剩余生命排名。被打趴后会在场边爬起来。</span></div>
+        <div>${icon('crown')}<span>巡回赛共四站。前三站各抢 1 次击倒，决赛抢 2 次。每赢一站就能学一招，绝招只在这轮巡回赛有效。</span></div>
+        <div>${icon('claw')}<span>同时出爪可以对掌格挡。看见红色扇形，落爪前闪避加 28 怒气，马上挥爪打出三连拍。</span></div>
+        <div>${icon('bolt')}<span>挨打、命中和叫阵都能攒怒气。满怒下一爪重击。炸毛到 80，下一次受击减伤 28%。</span></div>
+        <div>${icon('chat')}<span>叫阵引来回嘴和围攻。在猫语库选一句短按播放，长按连喊。探索时试试和猫击掌，或把桌上的东西拍下去。</span></div>
       </div>
       <button class="solid primary" data-cmd="${back}">知道了</button>`,
       '怎么玩',
@@ -228,6 +249,7 @@ export class UI {
             )
           : ''
       }
+      ${!inGame ? line('经典追逐 · 竞速与探索', toggle('classic', s.classic)) : ''}
       ${line('游戏音效', toggle('sound', s.sound))}
       ${line('背景音乐', toggle('music', s.music))}
       ${line('镜头晃动', toggle('shake', s.shake))}
@@ -268,6 +290,7 @@ export class UI {
       'pause',
       `
       <div class="pauseMeta">${icon('clock')}${timeText(game.elapsed)}<i></i>${game.mode === 'race' ? game.lap + ' / ' + game.laps + ' 圈 · ' + difficulty[game.level].title : game.room}</div>
+      ${game.field?.tour ? '<p class="talentsInHand">巡回赛 · 第 ' + (game.field.tour.run.won + 1) + ' 站　' + (game.player.skills.map((id) => skillById(id).name).join(' / ') || '赢下首战选绝招') + '</p>' : ''}
       <div class="pauseBtns">
         ${action('resume', 'play', '继续游戏', true, false)}
         ${
@@ -275,11 +298,19 @@ export class UI {
             ? (game.player.i === 0 ? action('net-room', 'group', '全员回到大厅', false, false) : '') +
               action('net-leave', 'home', game.player.i ? '离开房间' : '解散房间', false, false)
             : (this.lite ? '' : action('photo', 'camera', '拍照模式', false, false)) +
-              action('restart', 'restart', game.mode === 'race' ? '重新比赛' : '重新探索', false, false) +
+              action(
+                'restart',
+                'restart',
+                game.field ? '重新开打' : game.mode === 'race' ? '重新比赛' : '重新探索',
+                false,
+                false
+              ) +
               action('home', 'home', '返回主页', false, false)
         }
       </div>
       <div class="otherBtns">
+        ${game.field && !game.field.tour && !game.multiplayer ? '<button data-cmd="choose">' + icon('claw') + '选对手</button>' : ''}
+        <button data-cmd="voices">${icon('noise')}猫语库</button>
         <button data-cmd="help">${icon('help')}玩法说明</button>
         <button data-cmd="settings">${icon('gear')}游戏设置</button>
         ${document.documentElement.requestFullscreen ? '<button data-cmd="full">' + icon(document.fullscreenElement ? 'exitfull' : 'full') + (document.fullscreenElement ? '退出全屏' : '全屏') + '</button>' : ''}
@@ -291,8 +322,51 @@ export class UI {
           : '房主 · 仅你可以暂停对局'
         : game.mode === 'race'
           ? 'MIDNIGHT RACE'
-          : 'FREE ROAM',
+          : game.field
+            ? game.field.name
+            : 'FREE ROAM',
       'resume'
+    );
+  }
+  rivals(game) {
+    const back = game.phase === 'result' ? 'scores' : 'pause';
+    const choices = coats.map((c, i) =>
+      i === game.skin
+        ? ''
+        : `<button class="opponent" data-cmd="bout-${i}">${face(i)}<span><b>${c.name}</b> · ${c.breed}<small>${c.trait}</small></span>${icon('next')}</button>`
+    );
+    this.panel(
+      'rivals',
+      `<div class="rivals">${choices.join('')}</div>`,
+      '找谁单挑？',
+      '1 ON 1   /   ' + coats[game.skin].name,
+      back
+    );
+  }
+  battleResults(game, card) {
+    const opponent = leaderboard(game).find((c) => c !== game.player);
+    const name = coats[opponent.id].name;
+    const challenge = game.mode === 'duel' ? '选对手' : '单挑' + name;
+    $('hud').hidden = true;
+    if (game.field.tour) return tourResult(this, game, card);
+    const duel = game.field.contest;
+    const mission = duel
+      ? `<div class="goalLine">${icon('cup')}${surpassed(game, duel) ? '挑战成功！' : '再试一次'} · ${target(duel)}</div>`
+      : '';
+    this.panel(
+      'result',
+      resultBoard(game) +
+        mission +
+        `
+    <div class="tally">${coats[game.skin].name} · ${card.wins} 胜 · ${card.kos} 击倒 · 已称霸 ${card.clear.toString(2).split('1').length - 1}/4 个场地</div>
+    <div class="grudge">
+    <button data-cmd="replay">${icon('video')}回放</button>
+    <button data-cmd="poster">${icon('camera')}战绩卡</button>
+    <button data-cmd="${game.mode === 'duel' ? 'choose' : 'bout-' + opponent.id}">${icon('claw')}${challenge}</button></div>
+    <div class="resultButtons"><button class="solid" data-cmd="home">${icon('home')}主页</button><button class="solid" data-cmd="next">换场地</button><button class="solid primary" data-cmd="restart">${icon('restart')}再战</button></div>`,
+      '',
+      '',
+      ''
     );
   }
   results(stats, isBest) {
@@ -307,7 +381,7 @@ export class UI {
       <div><p class="eyebrow">${s.laps} 圈 · ${difficulty[s.level].title} · 第 ${s.rank} 名</p><h2>${headline}</h2>
       <div class="stars">${[0, 1, 2, 3, 4].map((i) => '<span class="' + (i < s.stars ? 'lit' : '') + '">' + icon('star') + '</span>').join('')}</div></div></div>
       <div class="finalTime"><b>${timeText(s.time)}</b>${isBest ? '<span>新纪录</span>' : ''}</div>
-      <p class="verdict">${icon(s.sleepWin ? 'sleep' : 'eye')}${s.sleepWin ? '装睡成功，' + resident() + '放下了戒心' : '装睡慢了一步，被' + resident() + '抓了个正着'}</p>
+      ${s.classic ? `<p class="verdict">${icon(s.sleepWin ? 'sleep' : 'eye')}${s.sleepWin ? '装睡成功，' + resident() + '放下了戒心' : '装睡慢了一步，被' + resident() + '抓了个正着'}</p>` : `<p class="verdict">${icon('flag')}冲线完赛 · 干净落地 ${s.clean} 次 · 超车 ${s.over} 次</p>`}
       <div class="stats">
         ${stat('捣蛋分', s.score)}${stat('打翻物品', s.broken)}${stat('最高连击', s.maxCombo)}${stat('小鱼干', s.fish)}
       </div>
@@ -324,12 +398,13 @@ export class UI {
     const race = game.mode === 'race';
     this.particles.length = this.toasts.length = 0;
     if (game.replay) {
+      this.battle = !!game.field;
       $('hud').className = 'cinema';
       $('hud').innerHTML = `<div id="replayBar">
         <div class="replayStatus">${icon('video')} 本局回放 <b id="replayTimer"></b>${this.lite ? '' : tool('photo', 'camera', '拍照模式 (G)', 'snapPhoto')}</div>
         <div class="replayBtns">
           <button data-cmd="toggle" id="replayToggle"></button>
-          <button data-cmd="film" id="replayFilm" title="${this.lite ? '跳跃慢镜' : '电影镜头'} (B)">${icon('video')}${this.lite ? '慢镜' : '电影'}</button>
+          <button data-cmd="film" id="replayFilm" title="${this.lite ? '动作慢镜' : '电影镜头'} (B)">${icon('video')}${this.lite ? '慢镜' : '电影'}</button>
           <button data-cmd="angle" id="replayAngle" title="${this.lite ? '切换远近' : '切换正面和跟拍'} (V)"></button>
           <button data-cmd="hide" title="点画面恢复显示">${icon('eye')}净屏</button>
           <button data-cmd="back">${icon('x')}退出</button>
@@ -344,12 +419,18 @@ export class UI {
     this.mapLast = -1;
     this.chips = {};
     this.voices = new Map();
+    this.battle = !!game.field;
+    this.classic = game.classic;
+    this.hits = [];
     this.taskClosed = false;
+    this.job = this.trail = null;
+    this.guideAt = 0;
     this.lastTasks = '';
     this.bannerEnd = 0;
     this.napKey = '';
-    $('hud').className = race ? 'race' : 'free';
+    $('hud').className = race ? 'race' : this.battle ? 'battle' : 'free';
     $('hud').innerHTML = `
+      ${race ? '' : instruments(game)}
       <div id="player"><div class="playerIcon">${face(game.skin)}</div>
         <div class="bars"><div>${icon('bolt')}<div class="meter"><i id="stamina"></i></div></div>
         <div>${icon('noise')}<div class="meter"><i id="noise"></i></div></div></div>
@@ -364,7 +445,9 @@ export class UI {
         race
           ? `<div class="timing"><span id="lap">${icon('flag')} <b id="nlap">1</b>/${game.laps}</span><time id="timer">00:00.00</time></div>
         <div class="route"><i id="progress"></i></div>`
-          : `<div id="tasks"></div>`
+          : this.battle
+            ? ''
+            : `<div id="tasks"></div><div id="routeHint" hidden></div>`
       }
       <div id="map"><canvas width="340" height="340"></canvas><div id="where"></div></div>
       ${game.multiplayer ? '<div id="onlineStatus" role="status" hidden></div>' : ''}
@@ -377,7 +460,7 @@ export class UI {
     this.cache = {};
     this.root.querySelectorAll('#hud [id]').forEach((e) => (this.cache[e.id] = e));
     this.tags = [];
-    if (game.multiplayer)
+    if (game.multiplayer && !this.battle)
       for (const q of game.runners) {
         if (q === game.player) continue;
         const el = document.createElement('div');
@@ -389,8 +472,8 @@ export class UI {
         this.tags.push({ el, cat: q, check: 0, clear: false });
       }
     this.map = this.cache.map.querySelector('canvas').getContext('2d');
-    this.makeMap(race);
-    if (!race) this.tasks(game);
+    if (!this.battle) this.makeMap(race);
+    if (!race && !this.battle) this.tasks(game);
     this.root.classList.toggle('touch', this.touch);
   }
   replayTime(position, total) {
@@ -408,29 +491,37 @@ export class UI {
     $('screenTip').hidden = true;
     $('replayToggle').innerHTML = icon(paused ? 'play' : 'pause') + (paused ? '继续' : '暂停');
     $('replayAngle').innerHTML =
-      icon('camera') + (this.lite ? (front ? '近景' : '远景') : front ? '跟拍' : '正面');
+      icon('camera') +
+      (this.lite ? (front ? '近景' : '远景') : front ? '跟拍' : this.battle ? '反打' : '正面');
   }
   controls(race) {
     if (this.touch) {
       const pad = (action, ic, label) =>
         `<button class="pad pad-${action}" data-press="${action}" aria-label="${label}">${icon(ic)}<span>${label}</span></button>`;
       return `<div class="stick" id="stick" data-press="stick" aria-label="移动摇杆"><div></div><span></span></div>
-        ${pad('boost', 'bolt', '冲刺')}${pad('jump', 'jump', '跳跃')}${pad('paw', 'claw', '挥爪')}${pad('meow', 'chat', '喵叫')}${!race ? pad('nap', 'sleep', '装睡') : ''}`;
+        ${pad('boost', 'bolt', '冲刺')}${pad('jump', 'jump', '跳跃')}${pad('paw', 'claw', '挥爪')}${pad('meow', 'chat', '叫阵')}${pad('chatter', 'noise', '内个')}${this.battle ? pad('dodge', 'fast', '闪避') : !race ? pad('nap', 'sleep', this.classic ? '装睡' : '趴下') : ''}`;
     }
-    return `<div class="guide">${race ? key('A D', '闪避') : key('WASD', '移动') + key('拖动', '视角')}${key('Shift', '冲刺')}${key('空格', '跳跃')}${key('E', '挥爪')}${key('F', '喵叫')}${race ? '' : key('C', '装睡')}</div>`;
+    return `<div class="guide">${race ? key('A D', '闪避') : key('WASD', '移动') + (this.battle ? '' : key('拖动', '视角'))}${key('Shift', '冲刺')}${key('空格', '跳跃')}${key('E', '挥爪')}${key('F', '叫阵 / 长按老吴')}${key('R', '内个')}${race ? '' : key('C', this.battle ? '闪避' : this.classic ? '装睡' : '趴下')}${key('V', '猫语库')}</div>`;
   }
   tasks(game, force = false) {
-    const jobs = taskList.map((t) => ({ ...t, n: game.tasks[t.key] }));
+    const jobs = game.jobs.map((t) => ({ ...t, n: game.tasks[t.key] }));
     const n = jobs.filter((j) => j.n >= j.total).length;
-    const k = n + '-' + game.tasks.smash + '-' + this.taskClosed;
+    const k = jobs.map((j) => j.n).join('-') + '-' + this.taskClosed + '-' + (this.job?.key || '');
     if (this.lastTasks === k && !force) return;
     this.lastTasks = k;
     this.taskBox = null;
     this.cache.tasks.innerHTML =
-      `<button data-cmd="tasks" aria-expanded="${!this.taskClosed}">${icon('list')}捣蛋清单 <b>${n}/4</b>${icon(this.taskClosed ? 'next' : 'prev')}</button>` +
+      `<button data-cmd="tasks" aria-expanded="${!this.taskClosed}">${icon('list')}${game.outing ? activityNames[game.map] : '捣蛋清单'} <b>${n}/4</b>${icon(this.taskClosed ? 'next' : 'prev')}</button>` +
       (this.taskClosed
         ? ''
-        : `<div>${jobs.map((j) => `<p class="${j.n >= j.total ? 'done' : ''}" title="${j.tip}"><i>${j.n >= j.total ? icon('check') : ''}</i>${j.title}${j.total > 1 ? '<span>' + j.n + '/' + j.total + '</span>' : ''}</p>`).join('')}</div>`);
+        : `<div>${jobs
+            .map((j, i) => {
+              const done = j.n >= j.total;
+              const body = `<i>${done ? icon('check') : ''}</i>${j.title}${j.total > 1 ? '<span>' + j.n + '/' + j.total + '</span>' : ''}`;
+              const active = j.key === this.job?.key;
+              return `<p class="${done ? 'done' : ''}" title="${j.tip}">${!game.outing || done ? body : `<button class="goalBtn" aria-pressed="${active}" data-cmd="job-${i}">${body}${icon('pin')}</button>`}</p>`;
+            })
+            .join('')}</div>`);
   }
   makeMap(race) {
     const el = (this.baseMap = document.createElement('canvas'));
@@ -502,6 +593,7 @@ export class UI {
     }
     if (game.mode === 'free') {
       for (let f of game.fish) if (!f.taken) dot(f, '#ffce5d', 0.252);
+      drawTrail(this, game, c);
       dot(game.owner, game.owner.mode === 'asleep' ? '#f3a697' : '#ff604e', 0.79);
     } else {
       c.beginPath();
@@ -599,7 +691,7 @@ export class UI {
       const cat = game.cats[i],
         el = voice.el;
       const left = voice.expires - this.time;
-      if (!cat || left <= 0 || game.phase !== 'playing') {
+      if (!cat || left <= 0 || game.time > voice.until || game.phase !== 'playing') {
         el.remove();
         this.voices.delete(i);
         continue;
@@ -709,60 +801,20 @@ export class UI {
     const c = this.cache;
     if (!c || game.mode === 'menu' || game.replay) return;
     const near = e.p && dist(e.p, game.player) < 4.6;
-    if (near) {
-      switch (e.type) {
-        case 'chorus':
-          this.say(e.p, '老吴？', 0.691, 'gold');
-          break;
-        case 'answer':
-          this.say(
-            e.p,
-            ['老——吴！', '嗷——呜！', '老吴！！', '谁叫老吴？', '老——吴…', '老吴！'][e.skin],
-            0.636
-          );
-          break;
-        case 'huff':
-          this.say(e.p, '哈！', 0.329, 'snap');
-          break;
-        case 'chew':
-          this.say(e.p, e.skin === 4 ? '嚼嚼嚼…' : '内个内个内个', 0.741);
-          break;
-        case 'clap':
-          this.say(e.p, '击个掌？', 0.981, 'gold');
-          this.say(game.cats[e.other], '成交！', 0.981);
-          break;
-        case 'slap':
-          this.say(
-            e.p,
-            e.counter ? '好快的爪！' : ['等会儿？', '我没动啊！', '你等着', '谁？', '……', '你完了'][e.skin],
-            0.817,
-            'snap'
-          );
-          if (e.counter) this.say(game.cats[e.attacker], '还你的！', 0.728, 'gold');
-          break;
-        case 'spring':
-          this.say(e.p, '起飞！', 0.63, 'snap');
-          break;
-        case 'groom':
-          this.say(e.p, '先洗个脸', 0.712);
-          break;
-        case 'touch':
-          this.say(
-            e.p,
-            {
-              rub: '呼噜…',
-              caught: '放爪！',
-              perch: '人肉床垫',
-              foot: '谁踩我尾巴？',
-              hand: '你干嘛！',
-              body: '借过！',
-            }[e.kind],
-            0.915,
-            e.soft ? '' : 'snap'
-          );
-          break;
-      }
+    if (near && clips[e.line]) {
+      const clip = clips[e.line];
+      this.say(
+        e.p,
+        clip.text,
+        clip.duration / e.rate + 0.16,
+        e.p === game.player ? 'gold' : e.type === 'huff' ? 'snap' : ''
+      );
+      const voice = this.voices.get(e.p.i);
+      voice.el.dataset.clip = e.line;
+      voice.until = game.time + clip.duration / e.rate + 0.16;
     }
+    if (game.mode !== 'race') fightEvent(this, game, e);
+    if (game.field) return;
     switch (e.type) {
       case 'count': {
         c.count.hidden = false;
@@ -776,6 +828,9 @@ export class UI {
       }
       case 'lap':
         this.banner('第 ' + e.lap + ' 圈');
+        break;
+      case 'stolen':
+        this.toast(coats[e.p.id].name + (game.map === 1 ? '叼走了零食！' : '先扑到了！'), 'paw', '', 1.37);
         break;
       case 'wake':
         this.toast(resident() + '醒了！', 'noise', 'danger', 2.12);
@@ -807,7 +862,7 @@ export class UI {
         this.toast(e.task.title, 'check', 'golden', 2.12);
         break;
       case 'all':
-        this.banner('捣蛋清单全部完成！', 3.3);
+        this.banner(game.outing ? activityNames[game.map] + ' · 全部完成！' : '捣蛋清单全部完成！', 3.3);
         break;
       case 'trick':
         if (game.mode === 'free') this.toast('装睡成功！', 'sleep', 'golden', 2);
@@ -889,6 +944,22 @@ export class UI {
         text =
           '<div class="callout">' + (tb ? '左手移动 · 右手转视角' : '按住鼠标拖动视角 · Q 回正') + '</div>';
     }
+    if (game.outing) {
+      guide(this, game);
+      const tip = activityTip(game, tb);
+      if (
+        tip &&
+        !text.includes('击掌') &&
+        (!this.job || this.job.key === game.jobs[0].key) &&
+        (this.settings.tips || game.map === 3)
+      )
+        text = `<div class="callout ${game.outing.success || game.map === 3 ? 'now' : ''}">${tip}</div>`;
+      if (this.job && !c.routeHint.hidden) {
+        if (this.job.key === game.jobs[0].key && tip) c.routeHint.hidden = true;
+        else if (text.includes('击掌') && this.job.key === 'clap') c.routeHint.hidden = true;
+        else text = '';
+      }
+    }
     if (text !== this.hintKey) {
       c.hints.innerHTML = text;
       this.hintKey = text;
@@ -923,6 +994,7 @@ export class UI {
       c[id].textContent = value;
       this.chips[id] = value;
     };
+    if (!race) combatUpdate(this, game, set, view);
     c.stamina.style.transform = 'scaleX(' + p.stamina * 0.01 + ')';
     c.noise.style.transform = 'scaleX(' + game.noise * 0.01 + ')';
     c.noise.parentElement.classList.toggle('hot', game.noise > 80);
@@ -941,12 +1013,13 @@ export class UI {
       set('rank', game.rank);
       c.progress.style.width = clamp((p.s / (game.laps * trackLength)) * 100, 0, 100) + '%';
       if (game.elapsed > 0.76) c.count.hidden = true;
-    } else this.tasks(game);
-    c.map.hidden = inspecting;
-    if (!inspecting && this.time - this.mapLast > 0.043) {
+    } else if (!game.field) this.tasks(game);
+    c.map.hidden = inspecting || !!game.field;
+    if (!game.field && !inspecting && this.time - this.mapLast > 0.043) {
       this.minimap(game);
       this.mapLast = this.time;
     }
+    if (this.hits.length) paintHits(this, view, game.time);
     if (this.voices?.size || this.tags?.length) this.trackSpeech(game, view);
     if (this.time > this.bannerEnd) c.caption.hidden = true;
     if (!this.touch) c.controls.hidden = inspecting || !this.settings.tips;
@@ -983,6 +1056,11 @@ export class UI {
         this.toasts.splice(i, 1);
       } else a.q.style.opacity = clamp(a.lifetime * 4.33);
     }
+    if (game.noOwner) {
+      c.ownerBubble.hidden = true;
+      if (!game.field) this.prompt(game);
+      return;
+    }
     const o = game.owner,
       visible = (!race || game.room === room(bed.x, bed.z) || inspecting) && dist(o, p) < 6.1;
     const pt = race
@@ -996,25 +1074,27 @@ export class UI {
     if (inspecting && game.slept && (view.reaction || game.verdictTime > 1.26)) c.ownerBubble.hidden = true;
     if (!c.ownerBubble.hidden) {
       const zzz = o.mode === 'asleep' || (o.mode === 'rest' && o.sit < 0.29);
-      const mark = zzz
-        ? 'Z z z'
-        : o.mode === 'home'
-          ? o.fooled
-            ? '睡着了？'
-            : '抓到了！'
-          : o.mode === 'return' || o.mode === 'rest'
-            ? '睡觉去…'
-            : inspecting
-              ? game.slept
-                ? game.sleepWin
-                  ? '咦？都睡了？'
-                  : '抓到你啦！'
-                : '谁在跑？'
-              : o.mode === 'chase'
-                ? '别跑！'
-                : o.time < 1.6
-                  ? '几点了？'
-                  : '又是你！';
+      const mark = game.outing
+        ? ownerLine(game)
+        : zzz
+          ? 'Z z z'
+          : o.mode === 'home'
+            ? o.fooled
+              ? '睡着了？'
+              : '抓到了！'
+            : o.mode === 'return' || o.mode === 'rest'
+              ? '睡觉去…'
+              : inspecting
+                ? game.slept
+                  ? game.sleepWin
+                    ? '咦？都睡了？'
+                    : '抓到你啦！'
+                  : '谁在跑？'
+                : o.mode === 'chase'
+                  ? '别跑！'
+                  : o.time < 1.6
+                    ? '几点了？'
+                    : '又是你！';
       set('ownerBubble', mark);
       c.ownerBubble.className = zzz ? '' : 'speaking';
       const side = inspecting
@@ -1022,7 +1102,16 @@ export class UI {
         : !race && !zzz
           ? (pt.x < innerWidth * 0.71 ? 1 : -1) * Math.min(innerWidth * 0.175, innerHeight * 0.188)
           : 0;
-      const x = clamp(pt.x + side, innerWidth * 0.115, innerWidth * 0.88);
+      let x = clamp(pt.x + side, innerWidth * 0.115, innerWidth * 0.88);
+      if (game.outing && !this.taskClosed) {
+        // Keep the resident's chatter out of the checklist and let the
+        // cat's voice take priority on a narrow display.
+        const right = innerWidth - (innerWidth < 600 ? 169 : 220);
+        if (pt.y < Math.max(235, innerHeight * 0.36) && x > right - 55) {
+          if (innerWidth < 600 || this.voices.size > 0) c.ownerBubble.hidden = true;
+          else x = right - 55;
+        }
+      }
       c.ownerBubble.style.transform =
         'translate(' +
         x +

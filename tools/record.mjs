@@ -2,6 +2,9 @@
 import { open } from './browser.mjs';
 import { createReplay } from './replay.mjs';
 import { createRoam } from './roam.mjs';
+import { createArenaReel } from './arena-reel.mjs';
+import { createBrawler } from './brawl.mjs';
+import { createPlaymate } from './playmate.mjs';
 import { createSocial } from './social.mjs';
 import { createReel } from './reel.mjs';
 import { spawn, execFileSync } from 'node:child_process';
@@ -15,22 +18,33 @@ const ffmpeg = process.env.FFMPEG || 'ffmpeg';
 const social = process.env.MODE === 'social';
 const free = process.env.MODE === 'free';
 const film = process.env.MODE === 'film';
-const maxSeconds = film ? 51 : 35;
+const arena = process.env.MODE === 'arena';
+const tall = arena && process.env.PORTRAIT === '1';
+const maxSeconds = film || arena ? 51 : 35;
 const file =
   process.argv[2] ||
-  (social
-    ? '午夜猫车-猫猫拳.mp4'
-    : film
-      ? '午夜猫车-四地图实录.mp4'
-      : free
-        ? '午夜猫车-自由探索.mp4'
-        : '午夜猫车-实机演示.mp4');
+  (arena
+    ? tall
+      ? '午夜猫车-竖屏实录.mp4'
+      : '午夜猫车-老吴擂台.mp4'
+    : social
+      ? '午夜猫车-猫猫拳.mp4'
+      : film
+        ? '午夜猫车-四地图实录.mp4'
+        : free
+          ? '午夜猫车-自由探索.mp4'
+          : '午夜猫车-实机演示.mp4');
 const intro = Math.round(1.6 * fps);
-const resultLength = film || social ? 1 : Math.ceil(2.35 * fps);
+const resultLength = arena || film || social ? 1 : Math.ceil(2.35 * fps);
 const raw = '.shots/replay.pcm',
   take = '.shots/replay-video.mp4';
 execFileSync(ffmpeg, ['-version']);
-const { page, close, errors } = await open({ w: width, h: Math.round((width * 9) / 16), params: 'static=1' });
+const { page, close, errors } = await open({
+  w: width,
+  h: Math.round(tall ? (width * 16) / 9 : (width * 9) / 16),
+  mobile: tall,
+  params: 'static=1',
+});
 const encoder = spawn(
   ffmpeg,
   [
@@ -51,9 +65,10 @@ const encoder = spawn(
     '-c:v',
     'libx264',
     '-preset',
-    'medium',
+    arena ? 'slow' : 'medium',
     '-crf',
-    film || social ? '19' : '18',
+    arena ? '19' : film || social ? '19' : '18',
+    ...(arena ? ['-maxrate', tall ? '6500k' : '9000k', '-bufsize', '14M'] : []),
     take,
   ],
   { stdio: ['pipe', 'ignore', 'inherit'] }
@@ -63,9 +78,10 @@ let f = 0;
 try {
   await page.waitForFunction(() => window.dev && !document.querySelector('#load'));
   await page.evaluate(
-    async ([src, free, reel, seconds]) => {
+    async ([src, free, reel, seconds, arena]) => {
       const d = window.dev;
       d.freeze();
+      d.settings.classic = !arena;
       d.reset('menu');
       const makeDriver = (0, eval)('(' + src + ')');
       const drive = makeDriver();
@@ -86,7 +102,8 @@ try {
       };
       d.sound.unlock();
       if (!d.sound.ctx) throw Error('Offline audio initialization failed');
-      await d.sound.foley.ready;
+      await Promise.all([d.sound.foley.ready, d.sound.speech.ready]);
+      if (!d.sound.speech.buffer) throw Error('Could not decode the speech bank');
       if (!d.sound.foley.buffer) throw Error('Could not decode the offline audio bank');
       const starts = new WeakMap();
       window.advanceCapture = (frame, fps, intro) => {
@@ -110,10 +127,19 @@ try {
       };
     },
     [
-      (free || social ? createRoam : createReplay).toString(),
+      arena
+        ? 'function(){return {fight:' + createBrawler.toString() + ',play:' + createPlaymate.toString() + '}}'
+        : (free || social ? createRoam : createReplay).toString(),
       free,
-      social ? createSocial.toString() : film ? createReel.toString() : '',
+      arena
+        ? createArenaReel.toString()
+        : social
+          ? createSocial.toString()
+          : film
+            ? createReel.toString()
+            : '',
       maxSeconds + 1,
+      arena,
     ]
   );
   let shown = 0;
@@ -129,7 +155,30 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(shown, resultLength);
   const stats = await page.evaluate(() => window.dev.game.summary());
-  if (social) {
+  if (arena) {
+    const events = await page.evaluate(() => window.dev.capturedEvents);
+    for (const type of [
+      'flurry',
+      'clash',
+      'knockout',
+      'damage',
+      'meow',
+      ...(tall ? [] : ['playWin', 'returnBall', 'whistle']),
+    ])
+      assert.ok(
+        events.some((e) => e[1] === type),
+        'Missing ' + type
+      );
+    assert.ok(
+      events.some((e) => e[1] === 'knockout' && e[3]),
+      'Missing replay of a knockout'
+    );
+    assert.ok(
+      events.some((e) => e[1] === 'damage' && e[5]),
+      'Missing charged hit'
+    );
+    console.log('Real-time and replay events', events.length);
+  } else if (social) {
     const events = await page.evaluate(() => window.dev.capturedEvents);
     for (const type of ['answer', 'groom', 'clap', 'caught', 'touch', 'wake', 'break'])
       assert.ok(

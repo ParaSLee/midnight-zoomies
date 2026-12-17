@@ -116,7 +116,7 @@ export class Rig {
     geo.setAttribute('uv', new T.BufferAttribute(data.uv, 2, true));
     geo.setAttribute('position', dynamic(data.pos));
     geo.setAttribute('normal', dynamic(data.normals));
-    geo.setAttribute('rest', new T.BufferAttribute(data.pos, 3));
+    geo.setAttribute('rest', new T.BufferAttribute(data.rest || data.pos, 3));
   }
   setDetail(level) {
     if (this.level === level) return;

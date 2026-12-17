@@ -4,7 +4,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright-core';
 import decode from 'jsqr';
 import { createLan } from '../tools/lan.mjs';
-import { launchFirefox } from '../tools/browser.mjs';
+import { closeBrowser, launchFirefox } from '../tools/browser.mjs';
 
 const engine = process.env.BROWSER_ENGINE || 'chrome';
 const chrome = () =>
@@ -66,7 +66,7 @@ async function readQr(page) {
   return text;
 }
 test(
-  'LAN release: four independent clients, touch, reload, race, sleep and rematch',
+  'LAN release: four independent clients, brawl, touch, reload, exploration, race and rematch',
   { timeout: 134000 },
   async (t) => {
     await mkdir('.shots', { recursive: true });
@@ -75,12 +75,12 @@ test(
     const browser = await launch();
     const errors = [],
       pages = [];
-    t.after(() => browser.close());
+    t.after(() => closeBrowser(browser));
     try {
       for (let i = 0; i < 4; i++) {
         const other = engine === 'mixed' && (i === 1 || i === 2);
         const device = other ? await launch(i === 1 ? 'webkit' : 'firefox') : browser;
-        if (other) t.after(() => device.close());
+        if (other) t.after(() => closeBrowser(device));
         pages.push(await browserPage(device, errors, i === 1 || i === 3, i === 3));
       }
       const [a, b, c, d] = pages;
@@ -116,6 +116,37 @@ test(
       await shot(a, 'roster');
       await shot(b, 'phone');
       await shot(d, 'landscape');
+      assert.equal(await a.getAttribute(label('net-mode-battle'), 'aria-pressed'), 'true');
+      assert.equal(await a.locator(label('net-mode-duel')).count(), 0);
+      await click(a, 'net-start');
+      await Promise.all(pages.map(ready));
+      for (const p of pages) assert.equal(await p.locator('.foe').count(), 3);
+      await a.keyboard.press('e');
+      await Promise.all(
+        pages.map((p) =>
+          p.waitForFunction(
+            () =>
+              document.querySelector('#hp1').style.transform !== 'scaleX(1)' &&
+              document.querySelector('#hp1').style.transform !== ''
+          )
+        )
+      );
+      const seat = await Promise.all(pages.map((p) => p.locator('#valhp').textContent()));
+      assert.equal(seat.filter((val) => Number(val) < 100).length, 1);
+      await b.locator('[data-press="chatter"]').tap();
+      await Promise.all(
+        pages.map((p) =>
+          p.waitForFunction(() =>
+            [...document.querySelectorAll('.catLine')].some((b) => b.textContent.includes('内个'))
+          )
+        )
+      );
+      await shot(a, 'brawl');
+      await shot(b, 'brawl-phone');
+      await click(a, 'pause');
+      await click(a, 'net-room');
+      await Promise.all(pages.map((p) => lobby(p, 4)));
+      await click(a, 'net-mode-free');
       await click(a, 'net-start');
       await Promise.all(pages.map(ready));
       await a.keyboard.press('e');
@@ -151,16 +182,13 @@ test(
       await c.waitForFunction(() => document.querySelector('#timer').innerText !== '00:00.00');
       await c.keyboard.press('f');
       await d.locator('[data-press="jump"]').tap();
-      await Promise.all([a, b, c, d].map((p) => p.locator('#challenge .hold').waitFor({ timeout: 75000 })));
-      await Promise.all([a, b].map((p) => p.keyboard.down('c')));
-      await Promise.all(pages.map((p) => p.locator('.sheet-scoreboard').waitFor({ timeout: 19000 })));
+      await Promise.all(pages.map((p) => p.locator('.sheet-scoreboard').waitFor({ timeout: 78000 })));
       await a.keyboard.up('Shift');
-      await a.keyboard.up('c');
-      await b.keyboard.up('c');
       for (const p of pages) {
         const rows = await p.locator('.netRank').allInnerTexts();
         assert.equal(rows.length, 4);
-        assert.equal(rows.filter((s) => s.includes('装睡成功')).length, 2);
+        assert.equal(rows.filter((s) => s.includes('已完赛')).length, 4);
+        assert.ok(rows.every((text) => !text.includes('装睡')));
         const mine = await p.locator('.netRank.mine').innerText();
         assert.ok(mine.includes(assigned[pages.indexOf(p)]));
       }
@@ -196,12 +224,12 @@ test(
 // discovery of local addresses depends on the browser's mDNS implementation.
 test(
   'Standalone site: QR, WebRTC and two independent browsers (Chrome and ' + peerEngine + ')',
-  { timeout: 78000 },
+  { timeout: 158000 },
   async (t) => {
     const aBrowser = await chrome();
-    t.after(() => aBrowser.close());
+    t.after(() => closeBrowser(aBrowser));
     const bBrowser = await launch(peerEngine);
-    t.after(() => bBrowser.close());
+    t.after(() => closeBrowser(bBrowser));
     const errors = [];
     const a = await browserPage(aBrowser, errors),
       b = await browserPage(bBrowser, errors, true);
@@ -229,6 +257,36 @@ test(
     await Promise.all([lobby(a, 2), lobby(b, 2)]);
     await click(b, 'net-cat-5');
     await a.waitForSelector('[data-cmd="net-cat-5"]:disabled');
+    await click(a, 'net-mode-duel');
+    await b.getByText('单挑', { exact: true }).last().waitFor();
+    await click(a, 'net-start');
+    await Promise.all([a, b].map(ready));
+    assert.equal(await b.locator('.foe').count(), 1);
+    await b.locator('[data-press="paw"]').tap();
+    await a.waitForFunction(() => Number(document.querySelector('#valhp').textContent) < 100);
+    // Let the guest's single hit decide the tiebreak at 75 seconds.
+    // Both browsers render their own local row from the same final snapshot.
+    const results = await Promise.all(
+      [a, b].map(async (p) => {
+        await p.locator('.fightRank').waitFor({ timeout: 102000 });
+        assert.equal(await p.locator('.fightRank .localCat').count(), 1);
+        return p.locator('.fightRank>div').allInnerTexts();
+      })
+    );
+    const strip = (rows) => rows.map((row) => row.replace(/[你\s]/g, ''));
+    assert.deepEqual(strip(results[0]), strip(results[1]));
+    assert.match(results[1][1], /花卷\s*你/);
+    assert.match(results[0][2], /墨宝\s*你/);
+    await b.waitForTimeout(320);
+    await shot(b, 'duel-win');
+    await click(a, 'net-again');
+    await Promise.all([a, b].map(ready));
+    for (const p of [a, b])
+      await p.waitForFunction(() => document.getElementById('valhp')?.textContent === '100');
+    await click(a, 'pause');
+    await click(a, 'net-room');
+    await lobby(a, 2);
+    await click(a, 'net-mode-free');
     await click(a, 'net-start');
     await ready(a);
     await ready(b);
@@ -256,8 +314,8 @@ test(
     const browser = await chrome(),
       clients = await chrome(),
       errors = [];
-    t.after(() => browser.close());
-    t.after(() => clients.close());
+    t.after(() => closeBrowser(browser));
+    t.after(() => closeBrowser(clients));
     async function openPeer(first = false) {
       const page = await browserPage(first ? browser : clients, errors, !first);
       await page.route(root, (r) =>
@@ -294,6 +352,8 @@ test(
       await host.fill('#netIn', answer);
       await click(host, 'net-reply');
       await Promise.all(pages.map((p) => lobby(p, n + 1)));
+      if (n === 1) await click(host, 'net-mode-duel');
+      if (n === 2) assert.equal(await host.getAttribute(label('net-mode-battle'), 'aria-pressed'), 'true');
     }
     await host.waitForSelector('[data-cmd="net-cat-5"]:disabled');
     assert.equal(await host.locator(label('net-invite')).count(), 0);
@@ -301,7 +361,7 @@ test(
     await Promise.all(pages.map(ready));
     await pages[3].locator('[data-press="meow"]').tap();
     await host.locator('.catLine').first().waitFor();
-    await host.waitForFunction(() => document.querySelectorAll('.runnerTag').length === 3);
+    await host.waitForFunction(() => document.querySelectorAll('.foe').length === 3);
     await click(host, 'pause');
     await click(host, 'net-room');
     await Promise.all(pages.map((p) => lobby(p, 4)));

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import decode from 'jsqr';
 import { open } from '../tools/browser.mjs';
 
 const hasCDP = !['webkit', 'firefox'].includes(process.env.BROWSER_ENGINE);
@@ -39,6 +40,7 @@ test(
       await click('skin-1');
       assert.equal(await read('#currentCat'), '年糕');
       await click('settings');
+      await click('classic-1');
       await click('laps-3');
       await click('level-0');
       await click('music-0');
@@ -48,7 +50,7 @@ test(
       await page.locator('#load').waitFor({ state: 'detached' });
       assert.equal(await read('#currentCat'), '年糕');
       await click('settings');
-      for (const command of ['level-0', 'laps-3', 'music-0', 'shake-0']) {
+      for (const command of ['classic-1', 'level-0', 'laps-3', 'music-0', 'shake-0']) {
         assert.equal(await page.locator('[data-cmd="' + command + '"]').getAttribute('aria-pressed'), 'true');
       }
       for (const cmd of ['laps-1', 'level-1', 'music-1', 'shake-1']) await click(cmd);
@@ -224,7 +226,7 @@ test(
         assert.equal(await page.locator('[data-press].active').count(), 2);
         assert.ok(
           await page
-            .locator('#stamina')
+            .locator('#powerLeft')
             .evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a < 0.98)
         );
         await shot('mobile-stick');
@@ -395,6 +397,9 @@ test(
     await runBrowser({ w: 1024, h: 612, denyGL: true }, async ({ page, click, shot, wait }) => {
       await page.locator('body.lite').waitFor();
       await click('skin-2');
+      await click('settings');
+      await click('classic-1');
+      await click('close');
       await click('race');
       await page.waitForFunction(() => document.querySelector('#timer').innerText !== '00:00.00');
       await page.keyboard.down('w');
@@ -619,7 +624,9 @@ test(
       await page.locator('[data-press="meow"]').tap();
       await page.locator('#hints').getByText(/击掌/).waitFor();
       await paw();
-      await page.waitForFunction(() => document.getElementById('ns').textContent === '86');
+      // A nearby laser dot can be caught in the very same sweep.
+      await page.getByText('默契击掌', { exact: true }).waitFor();
+      assert.ok(Number(await page.textContent('#ns')) >= 86);
       await page.getByText('成交！', { exact: true }).waitFor();
       await shot('phone-high-five');
       await tap('pause');
@@ -663,12 +670,310 @@ test(
       for (const name of ['墨宝', '花卷', null, '不存在']) {
         await page.goto(name ? base + '?cat=' + encodeURIComponent(name) : base);
         await page.waitForSelector('#currentCat');
-        assert.equal(await page.innerText('#currentCat'), !name || name === '不存在' ? '芝麻' : name);
+        assert.equal(await page.innerText('#currentCat'), !name || name === '不存在' ? '皮蛋' : name);
       }
       await click('skin-5');
       await page.reload();
       await page.waitForSelector('#currentCat');
       assert.equal(await page.innerText('#currentCat'), '花卷');
+    });
+  }
+);
+
+test(
+  'The offline voice bank previews 96 non-empty regions. F and R play the same take as the bubble',
+  { timeout: 44000 },
+  async () => {
+    await runBrowser({ w: 1216, h: 760, lite: true }, async ({ page, click, wait, shot }) => {
+      const { clips, takeFor } = await import('../src/voices.js');
+      await page.evaluate(() => {
+        // Observe Web Audio after MP3 decoding in the actual release. A
+        // synthetic beep or a caption alone will not pass these checks.
+        window.selectedAudio = [];
+        const old = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function (_when, offset, duration) {
+          if (this.buffer?.duration > 240) {
+            const data = this.buffer.getChannelData(0),
+              hz = this.buffer.sampleRate;
+            let energy = 0;
+            for (let j = Math.floor(offset * hz); j < (offset + duration) * hz; j += 32)
+              energy += data[j] ** 2;
+            window.selectedAudio.push({ offset, duration, energy });
+          }
+          return old.apply(this, arguments);
+        };
+      });
+      await click('skin-2');
+      await click('voices');
+      await click('listen-1');
+      await page.waitForFunction(() => window.selectedAudio.length > 0, null, { timeout: 13500 });
+      await shot('audition');
+      const picked = await page.evaluate(() => {
+        window.selectedAudio.length = 0;
+        const result = [];
+        for (const tab of document.querySelectorAll('.vGroup button')) {
+          tab.click();
+          for (const clip of document.querySelectorAll('.vTake')) {
+            clip.click();
+            result.push({ text: clip.querySelector('span').textContent, audio: window.selectedAudio.at(-1) });
+          }
+        }
+        return result;
+      });
+      assert.equal(picked.length, 96);
+      for (const [i, play] of picked.entries()) {
+        const source = takeFor(2, i + 1);
+        assert.equal(play.text, source.text);
+        assert.ok(Math.abs(play.audio.offset - source.start) < 0.001);
+        assert.ok(Math.abs(play.audio.duration - source.duration) < 0.001);
+        assert.ok(play.audio.energy > 0.02, 'silent region ' + (i + 1));
+      }
+      await click('tab-3');
+      await click('listen-41');
+      await click('pin');
+      assert.match(await page.innerText('#vCurrent'), /我没毛啊/);
+      await page.keyboard.press('Escape');
+      await click('duel');
+      await page.keyboard.press('f');
+      await page.locator('.catLine.gold').waitFor();
+      const inspect = async () => {
+        const bubble = page.locator('.catLine.gold');
+        const line = Number(await bubble.getAttribute('data-clip'));
+        assert.equal(await bubble.textContent(), clips[line].text);
+        const audio = await page.evaluate(
+          (start) => window.selectedAudio.filter((item) => Math.abs(item.offset - start) < 0.004).at(-1),
+          clips[line].start
+        );
+        assert.ok(audio && audio.energy > 0.02);
+        return clips[line];
+      };
+      assert.equal((await inspect()).key, 'custom');
+      await wait(261);
+      await page.keyboard.down('r');
+      await page.waitForFunction(() => document.querySelector('.catLine.gold')?.textContent.includes('内个'));
+      assert.match((await inspect()).text, /内个/);
+      await wait(1170);
+      await page.keyboard.up('r');
+      await page.keyboard.press('v');
+      assert.match(await page.innerText('#vCurrent'), /我没毛啊/);
+      await click('shuffle');
+      await page.keyboard.press('v');
+      await click('resume');
+      await page.keyboard.down('f');
+      await page.waitForFunction(
+        () => document.querySelector('.catLine.gold')?.textContent.includes('老吴老吴老吴'),
+        null,
+        { timeout: 5750 }
+      );
+      assert.equal((await inspect()).key, 'triple');
+      await shot('held-call');
+      await page.keyboard.up('f');
+      await click('pause');
+      await click('home');
+      await click('voices');
+      assert.match(await page.innerText('#vCurrent'), /不重复轮换/);
+    });
+  }
+);
+
+test(
+  'First action is a four-cat brawl. Combat and guidance work with phone controls and rotation',
+  { timeout: 41000 },
+  async () => {
+    await runBrowser({ w: 390, h: 844, mobile: true }, async ({ page, wait, shot }) => {
+      const cmd = async (n) =>
+        page
+          .locator('[data-cmd="' + n + '"]:visible')
+          .first()
+          .tap();
+      const pad = async (n) => page.locator('[data-press="' + n + '"]').tap();
+      await cmd('skin-3');
+      assert.equal(await page.textContent('#breed'), '德文卷毛猫');
+      await cmd('battle');
+      await page.waitForSelector('#hud.battle');
+      assert.equal(await page.locator('.foe').count(), 3);
+      assert.equal(await page.locator('#ownerBubble').isVisible(), false);
+      assert.equal(await page.locator('.pad-nap').count(), 0);
+      await pad('paw');
+      await page.waitForFunction(() => Number(document.getElementById('valfury')?.textContent) > 0);
+      await pad('chatter');
+      await page.waitForFunction(() => document.querySelector('.catLine.gold')?.textContent.includes('内个'));
+      assert.ok(Number(await page.textContent('#valpuff')) >= 40);
+      await shot('mobile-battle');
+      await pad('dodge');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await wait(250);
+      await shot('landscape-battle');
+      await cmd('pause');
+      await cmd('home');
+      await cmd('duel');
+      assert.equal(await page.locator('.foe').count(), 1);
+      await cmd('pause');
+      await cmd('home');
+      await cmd('free');
+      await cmd('job-2');
+      await page.locator('#routeHint').waitFor();
+      assert.match(await page.innerText('#routeHint'), /遥控器\s*\d+\.\d m/);
+      assert.equal(await page.locator('[data-cmd="job-2"]').getAttribute('aria-pressed'), 'true');
+      await shot('laser-route');
+      await cmd('job-2');
+      await page.waitForSelector('#routeHint', { state: 'hidden' });
+      await cmd('pause');
+      await cmd('home');
+    });
+  }
+);
+
+test(
+  'A finished brawl has one saved record. Watch it, leave mid-replay, then challenge a rival',
+  { timeout: 110000 },
+  async () => {
+    await runBrowser({ w: 1200, h: 680, lite: true }, async ({ page, click, shot, wait }) => {
+      await click('battle');
+      await page.keyboard.down('e');
+      await page.keyboard.down('f');
+      await wait(3278);
+      await page.keyboard.up('f');
+      await page.locator('.sheet-result').waitFor({ timeout: 89000 });
+      await page.keyboard.up('e');
+      const table = page.locator('.fightRank');
+      const text = await table.innerText();
+      assert.equal(await table.locator('> div').count(), 5);
+      assert.equal(await table.locator('.localCat').count(), 1);
+      const played = () =>
+        page.evaluate(() => JSON.parse(localStorage.getItem('midnight-zoomies.v1')).records.arena0.games);
+      assert.equal(await played(), 1);
+      await shot('brawl-end');
+      // Capture the share locally. No system sheet, contacts or real network.
+      await page.evaluate(() => {
+        window.invites = [];
+        Object.defineProperties(navigator, {
+          canShare: { configurable: true, value: () => true },
+          share: {
+            configurable: true,
+            value: async (data) => {
+              window.invites.push(data);
+              if (window.invites.length === 1) throw new DOMException('Cancelled', 'AbortError');
+              throw new DOMException('Unavailable', 'NotAllowedError');
+            },
+          },
+        });
+      });
+      await click('poster');
+      const image = page.locator('.posterView img');
+      await image.waitFor();
+      const url = await page.locator('#challengeLink').inputValue();
+      assert.match(url, /^https:\/\/paraslee\.github\.io\/midnight-zoomies\/\?fight=4\.[\d.]+$/);
+      const data = await image.evaluate(async (img) => {
+        await img.decode();
+        const c = document.createElement('canvas');
+        c.width = 540;
+        c.height = 720;
+        const ctx = c.getContext('2d', { alpha: false });
+        ctx.drawImage(img, 0, 0, 540, 720);
+        const rgb = ctx.getImageData(358, 540, 171, 170).data;
+        return { width: img.naturalWidth, height: img.naturalHeight, bits: Array.from(rgb) };
+      });
+      assert.deepEqual([data.width, data.height], [1080, 1440]);
+      const qr = decode(new Uint8ClampedArray(data.bits), 171, 170);
+      assert.equal(qr?.data, url);
+      await shot('match-poster');
+      await page.setViewportSize({ width: 568, height: 320 });
+      await wait(196);
+      const save = await page.locator('.posterInfo a').boundingBox();
+      assert.ok(save.y >= 0 && save.y + save.height <= 320, 'The landscape card fits a small screen');
+      const share = page.locator('#shareFight');
+      assert.equal(await page.evaluate(() => window.invites.length), 0);
+      await share.click();
+      const invitation = await page.evaluate(() => window.invites[0]);
+      assert.equal(invitation.url, url);
+      assert.match(invitation.text, /汤圆.*击倒/);
+      await share.click();
+      await share.waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('[data-cmd="copyfight"]').isVisible(), true);
+      await page.setViewportSize({ width: 1200, height: 680 });
+      await page.keyboard.press('Escape');
+      await click('replay');
+      await page.locator('#replayBar').waitFor();
+      await wait(570);
+      await click('back');
+      assert.equal(await table.innerText(), text);
+      assert.equal(await played(), 1);
+      const bout = page.locator('.grudge [data-cmd^="bout-"]');
+      const rival = (await bout.innerText()).replace('单挑', '').trim();
+      await bout.click();
+      await page.locator('#hud.battle').waitFor();
+      assert.equal(await page.locator('.foe').count(), 1);
+      assert.ok((await page.locator('.foe .nameTag').innerText()).includes(rival));
+      await click('pause');
+      await click('choose');
+      assert.equal(await page.locator('.opponent').count(), 5);
+      await click('bout-3');
+      assert.match(await page.locator('.foe .nameTag').innerText(), /泡芙/);
+      await click('pause');
+      await click('restart');
+      assert.match(await page.locator('.foe .nameTag').innerText(), /泡芙/);
+      assert.equal(await played(), 1);
+      // Simulate scanning a saved score using the same offline release.
+      await page.goto(page.url().split('?')[0] + new URL(url).search);
+      await page.locator('#load').waitFor({ state: 'detached' });
+      await page.locator('.sheet-invite').waitFor();
+      await click('accept');
+      await page.locator('#hud.battle').waitFor();
+      assert.equal(await page.locator('.foe').count(), 3);
+      assert.match(await page.innerText('#brace'), /同场挑战/);
+      assert.equal(await played(), 1);
+    });
+  }
+);
+test(
+  'Phone tour saves choices across reloads, per cat, without altering the normal duel',
+  { timeout: 42000 },
+  async () => {
+    await runBrowser({ w: 375, h: 812, mobile: true, lite: true }, async ({ page, click, shot }) => {
+      const reload = async () => {
+        await page.reload();
+        await page.locator('#load').waitFor({ state: 'detached' });
+      };
+      await click('skin-3');
+      await click('tour');
+      assert.equal(await page.locator('.stop').count(), 4);
+      await shot('tour-start');
+      await click('station');
+      await page.locator('#tourKit').waitFor();
+      await page.keyboard.down('e');
+      await page.locator('.sheet-result').waitFor({ timeout: 22000 });
+      await page.keyboard.up('e');
+      assert.equal(await page.locator('.sheet-result .won').count(), 1);
+      await click('tour');
+      await page.waitForSelector('.choices');
+      const list = await page.locator('.choices b').allInnerTexts();
+      assert.ok(list.includes('大嗓门'));
+      await shot('tour-pick');
+      await page.keyboard.press('Escape');
+      await page.locator('.sheet-result').waitFor();
+      await click('home');
+      await reload();
+      assert.match(await page.textContent('#tourDoor'), /继续第 2 站/);
+      await click('skin-4');
+      assert.doesNotMatch(await page.textContent('#tourDoor'), /继续/);
+      await click('skin-3');
+      await click('tour');
+      assert.deepEqual(await page.locator('.choices b').allInnerTexts(), list);
+      await click('skill-echo');
+      await page.locator('#volley').waitFor();
+      await page.locator('[data-press="meow"]').tap();
+      await page.waitForFunction(() => document.querySelector('#volley')?.textContent === '1/3');
+      await reload();
+      await click('tour');
+      assert.match(await page.textContent('.talentsInHand'), /大嗓门/);
+      await click('station');
+      await page.locator('#volley').waitFor();
+      await click('pause');
+      await click('home');
+      await click('duel');
+      assert.equal(await page.locator('#tourKit').count(), 0);
+      assert.match(await page.locator('.timeLeft span').innerText(), /3/);
     });
   }
 );

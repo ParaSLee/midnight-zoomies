@@ -267,6 +267,7 @@ uniform sampler2D floorShadow;
 #ifdef PERSON
   uniform vec4 features;
   uniform vec2 gaze;
+  uniform float outfit;
 #endif
 uniform float gloss;
 uniform float emission;
@@ -334,6 +335,28 @@ void main(){
     float pants=(1.-smoothstep(.808,.936,p.y))*smoothstep(.01,.035,col.b-col.r);
     vec3 cotton=dot(col,vec3(.31,.46,.23))*vec3(1.07,1.113,1.182);
     col=mix(col,cotton,pants*.822);
+    // The T-shirt shares an atlas with the actor. Isolate its neutral dye
+    // and print in bind coordinates so the stripes follow the shoulder rig.
+    if(outfit>.5){
+      float cloth=smoothstep(.852,.939,p.y)*(1.-smoothstep(1.493,1.527,p.y));
+      cloth*=1.-smoothstep(.035,.098,abs(col.r-col.b));
+      float edge=clamp(fwidth(p.y),.001,.021);
+      float y=p.y+.08*abs(p.x);
+      vec3 dye;
+      if(outfit<1.5){
+        float band=abs(fract((y-1.05)/.078)-.5)*.078;
+        float stripe=1.-smoothstep(.009-edge,.009+edge,band);
+        dye=mix(vec3(2.28,2.17,1.89),vec3(.48,.78,1.07),stripe*smoothstep(.967,1.052,p.y));
+      }else if(outfit<2.5){
+        float cuff=1.-smoothstep(.012-edge,.012+edge,abs(p.y-1.262));
+        dye=mix(vec3(2.26,1.22,.469),vec3(.38,.679,.571),cuff);
+      }else{
+        float border=abs(y-1.32-.39*abs(p.x));
+        float piping=1.-smoothstep(.009-edge,.009+edge,abs(border-.022));
+        dye=mix(vec3(.245,1.169,1.332),vec3(2.46,2.52,2.49),piping);
+      }
+      col=mix(col,dye*dot(col,vec3(.317,.482,.201)),cloth);
+    }
     // Marled house socks with contrasting panels around the toe and heel.
     if(p.y<.133){
       float knit=.852+.161*n2((p.xz+p.y)*301.);

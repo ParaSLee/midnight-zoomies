@@ -4,7 +4,7 @@ import { rng, step } from './math.js';
 // Sample the bind mesh once for all coats. Roots on the face get more density
 // per square centimetre. Interpolate bone weights as well as UVs so a tuft
 // stays anchored through neck twists, ear flicks and extension of the spine.
-let guides;
+const guideCache = new WeakMap();
 function roots({ index, pos, normals, weights, joint, uv }, count) {
   const sums = new Float64Array(index.length / 3);
   const random = rng(667823);
@@ -101,7 +101,7 @@ function roots({ index, pos, normals, weights, joint, uv }, count) {
 
 export const strandVertex = `
 uniform mat4 pose[24];
-uniform float hairScale,wind,arch;
+uniform float hairScale,wind,arch,liftHair;
 uniform int coat;
 attribute vec3 root;
 attribute vec3 axis;
@@ -137,20 +137,27 @@ void main(){
     length*=1.31+ruff*(2.33+1.021*seed.w);
   }
   if(coat==4)length*=.812;
+  if(coat==3)length*=.773+.356*sin(root.z*294.+root.y*92.+.91*tuft);
   length*=1.+arch*.37;
+  float back=smoothstep(.18,.347,root.y)*(1.-smoothstep(.129,.216,-root.z));
+  float puff=liftHair*max(back,cheek*.51);
+  length+=puff*(.022+.022*seed.x+.011*tuft);
   length*=.61+.684*seed.x+.46*pow(seed.y,5.)+.12*tuft;
   vec3 outward=normalize(vec3(root.x,(root.y-.379)*1.09,root.z+.289)+vec3(.0001,0.,0.));
   vec3 guide=mix(vec3(.015,-.378,1.),vec3(0.,-.985,.14),leg);
   guide=mix(guide,outward,face);
   guide+=vec3(.211*tuft,-.886,-.61)*ruff;
   guide+=.431*(seed.xyz-.5)+vec3(.103*tuft,.026*sin(root.y*269.+root.z*419.),wind*.071);
+  if(coat==3) guide+=vec3(.89*cos(root.z*243.+seed.x),.53*tuft,.04);
+  guide=mix(guide,vec3(.157*tuft,.696,.333)+.531*(seed.xyz-.5),puff);
   vec3 tangent=normalize(mat3(modelMatrix)*mat3(skin)*guide);
   vec3 dir=normalize(normal*(.514+.337*seed.w-.16*position.y)+(tangent-dot(tangent,normal)*normal));
   float a=position.y;
   vec3 p=start+dir*length*a+normal*(.000215+.001*face);
   vec3 across=normalize(cross(dir,view)+vec3(.00001,0.,0.));
   float wd=max(.000107+seed.z*.00012,hairScale*distance(cameraPosition,start)*.671);
-  p+=across*wd*position.x*(1.+.381*ruff);
+  p+=across*wd*position.x*(1.+.381*ruff+1.84*puff);
+  if(coat==3)p+=across*(.00269+.0017*tuft)*sin(3.4*a)*sin(root.z*247.);
   p.y-=ruff*.0055*a*a;
   vNormalW=normalize(normal+(seed.xyz-.5)*.109);
   vRest=root;
@@ -167,7 +174,10 @@ void main(){
 // During a race only the player's coat uses the additional guard hairs.
 export function groom(cat, fragment, vary) {
   const g = cat.g;
-  guides ??= roots(cat.rig.data, g.lightweight ? 31000 : g.compact ? 54000 : 132000);
+  const data = cat.rig.data;
+  if (!guideCache.has(data))
+    guideCache.set(data, roots(data, g.lightweight ? 31000 : g.compact ? 54000 : 132000));
+  const guides = guideCache.get(data);
   const mat = g.material({
     vertex: vary + strandVertex,
     fragment,
@@ -185,15 +195,21 @@ export function groom(cat, fragment, vary) {
     const height = g.target.height;
     mat.uniforms.hairScale.value = (2 * Math.tan(g.camera.fov * 0.00872664626)) / height;
     const count =
-      cat.layers === 5
-        ? 28400
-        : cat.layers === 6
-          ? 54000
-          : g.scale < 0.68
-            ? 18500
-            : g.scale < 0.898
-              ? 53000
-              : 132000;
+      cat.layers < 5
+        ? g.tier === 0
+          ? 2700
+          : g.tier === 1
+            ? 6500
+            : 12400
+        : cat.layers === 5
+          ? 28400
+          : cat.layers === 6
+            ? 54000
+            : g.scale < 0.68
+              ? 18500
+              : g.scale < 0.898
+                ? 53000
+                : 132000;
     guides.instanceCount = Math.min(guides.attributes.root.count, count);
   };
   cat.root.add(q);

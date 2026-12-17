@@ -153,7 +153,8 @@ export function supportHeight(game, c, base) {
   return h;
 }
 export function bedHeight(game, c, base) {
-  if (game.owner.stand > 0.43 || base < bed.h - 0.06 || dist(c, game.owner) > 1.38) return base;
+  if (game.noOwner || game.owner.stand > 0.43 || base < bed.h - 0.06 || dist(c, game.owner) > 1.38)
+    return base;
   let top = base;
   for (const { a, b, radius: r, support } of game.person.capsules) {
     if (!support || Math.abs(b.y - a.y) > dist(a, b) * 0.85 + 0.02) continue;
@@ -173,7 +174,7 @@ export function bedHeight(game, c, base) {
 function move(game, c, dx, dz, bias = 0) {
   const fromX = c.x,
     fromZ = c.z;
-  if (game.mode === 'free' && (c.human || c.excursion || c.response)) {
+  if (game.field || (game.mode === 'free' && (c.human || c.excursion || c.response))) {
     pushPoint.x = fromX + dx;
     pushPoint.z = fromZ + dz;
     slideCat(pushPoint, c);
@@ -371,7 +372,7 @@ export function resolveActors(game, dt) {
       const a = cats[i];
       if (a.finish) continue;
       for (let j = i + 1; j < cats.length; j++) if (!cats[j].finish) pairContact(game, a, cats[j]);
-      personContact(game, a, dt);
+      if (!game.noOwner) personContact(game, a, dt);
     }
   }
   for (const c of cats) {

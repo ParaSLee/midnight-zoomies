@@ -149,6 +149,11 @@ export class Things {
       return q;
     });
     this.gold = fishModel(d);
+    this.snack = this.gold.clone();
+    this.snack.visible = false;
+    this.snack.scale.setScalar(0.81);
+    this.g.glow(this.snack, 0xffc959, 0, 0, 0, 0.53, 0.57);
+    this.treatGroup.add(this.snack);
     this.fishes = [];
     this.marks = group(this.root);
     const decalMat = d.g.material({
@@ -423,6 +428,12 @@ export class Things {
     }
   }
   update(game, t, dt, front = false, film = false) {
+    const a = game.outing;
+    this.snack.visible = !!a?.active && game.map === 1;
+    if (this.snack.visible) {
+      this.snack.position.set(a.px, a.py, a.pz);
+      this.snack.rotation.y = t * 3.47;
+    }
     this.treatGroup.visible = !film && game.mode !== 'menu';
     this.marks.visible = !film && game.mode === 'race';
     const menu = game.mode === 'menu';

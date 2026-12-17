@@ -1,28 +1,17 @@
+import { canvasFight } from './arena-art.js';
 import { FrameBudget } from './performance.js';
 import { clamp, cos, sin, damp, dampAngle, mod, TAU, PI } from './math.js';
-import { bounds, desk, track, trackMarkers, course, mapId, walls } from './level.js';
-import { cats, expressions, person, reaching, items, itemSpan, kinds } from './tiles.js';
+import { bounds, desk, track, trackMarkers, course, lineZ, mapId, walls } from './level.js';
+import { cats, bristles, expressions, person, reaching, items, itemSpan, kinds } from './tiles.js';
 import floor0 from './assets/plan0.webp';
 import floor1 from './assets/plan1.webp';
 import floor2 from './assets/plan2.webp';
 import floor3 from './assets/plan3.webp';
-import still0 from './assets/still0.webp';
-import still1 from './assets/still1.webp';
-import still2 from './assets/still2.webp';
-import still3 from './assets/still3.webp';
-import still4 from './assets/still4.webp';
-import still5 from './assets/still5.webp';
+import { stills } from './stills.js';
 import atlas from './assets/overhead.webp';
+import raisedCoats from './assets/bristles.webp';
 
 const floors = [floor0, floor1, floor2, floor3];
-const stills = [
-  __LITE__ ? document.querySelector('.loadingShot').src : still0,
-  still1,
-  still2,
-  still3,
-  still4,
-  still5,
-];
 const index = Object.fromEntries(kinds.map((k, i) => [k, i]));
 function load(src) {
   const image = new Image();
@@ -64,10 +53,13 @@ export class Overhead {
       [0.37, '#ffbe50a1'],
       [1, '#ffa73000'],
     ]);
-    this.start = Promise.all([load(atlas), ...stills.map(load)]).then(([sheet, ...images]) => {
-      this.sheet = sheet;
-      this.stills = images;
-    });
+    this.start = Promise.all([load(atlas), load(raisedCoats), ...stills.map(load)]).then(
+      ([sheet, raised, ...images]) => {
+        this.raised = raised;
+        this.sheet = sheet;
+        this.stills = images;
+      }
+    );
     this.resize();
   }
   async warm() {
@@ -103,6 +95,7 @@ export class Overhead {
     this.lastMenu = -1;
   }
   reset() {
+    this.markings = null;
     this.front = this.cinema = false;
     this.snap = true;
     this.pounce = 0;
@@ -170,7 +163,7 @@ export class Overhead {
     c.translate(x, z);
     if (angle) c.rotate(-angle);
     c.drawImage(
-      this.sheet,
+      sheet === bristles ? this.raised : this.sheet,
       (sheet.x || 0) + (id % cols) * w,
       y + Math.floor(id / cols) * h,
       w,
@@ -228,6 +221,13 @@ export class Overhead {
           c.fillRect(x - w * 0.5 + 0.015, z - d * 0.5 + 0.015, w - 0.03, 0.026);
         }
       }
+    }
+    if (game.mode === 'race' && !game.staged && Math.abs(this.z - lineZ) < this.radius) {
+      c.fillStyle = '#ffd454';
+      c.fillRect(-2.325, lineZ - 0.126, 4.65, 0.252);
+      c.fillStyle = '#22162c';
+      for (let k = 0; k < 46; k++)
+        c.fillRect(-2.325 + (k * 4.65) / 46, lineZ - 0.091 + (k % 2) * 0.091, 4.65 / 46, 0.091);
     }
     if (game.mode === 'race' && !game.staged && !this.cinema) {
       c.strokeStyle = '#ffebafba';
@@ -368,7 +368,7 @@ export class Overhead {
       c.globalAlpha = clamp(p.speak * 2);
       for (const r of [0.449, 0.548]) {
         c.beginPath();
-        c.arc(0, -0.218, r - 0.335 * p.speak, -2.479, -0.662);
+        c.arc(0, -0.218, r - 0.335 * Math.min(p.speak, 0.83), -2.479, -0.662);
         c.stroke();
       }
     }
@@ -383,21 +383,41 @@ export class Overhead {
     }
     c.restore();
     const a = p.act;
+    const raised = a.offer > 0.41;
     const pose =
       p.swipe > 0.042 && p.aim
         ? p.aim.leg
-        : a.flinch > 0.2
-          ? 2
-          : a.stamp > 0.21
-            ? 3
-            : a.groom > 0.24
-              ? 4
-              : a.arch > 0.14
-                ? a.jaw > 0.41
-                  ? 5
-                  : 6
-                : -1;
-    if (pose >= 0)
+        : raised
+          ? 0
+          : a.flinch > 0.2
+            ? 2
+            : a.stamp > 0.21
+              ? 3
+              : a.groom > 0.24
+                ? 4
+                : a.arch > 0.14
+                  ? a.jaw > 0.41
+                    ? 5
+                    : 6
+                  : -1;
+    if (game.field && p.out > 0.217 && p.out < 2.02) {
+      const j = p.out > 1.842 || p.out < 0.387 ? 14 : 15 + (Math.floor(p.out * 8) % 3);
+      this.tile(bristles, bristles.cols * p.id + j, p.x, p.z, p.angle, cats.span * scale);
+    } else if (p.fluff > 0.469 && p.nap < 0.4 && !p.out) {
+      const j =
+        p.swipe > 0.042 || raised
+          ? 9 + (p.swipe > 0.042 ? p.aim?.leg || 0 : 0)
+          : p.jump > 0.26
+            ? 11
+            : a.flinch > 0.12
+              ? 12
+              : speed > 0.254
+                ? Math.floor(mod(p.phase, 1) * 8)
+                : p.speak > 0
+                  ? 13
+                  : 8;
+      this.tile(bristles, bristles.cols * p.id + j, p.x, p.z, p.angle, cats.span * scale);
+    } else if (pose >= 0)
       this.tile(expressions, expressions.cols * p.id + pose, p.x, p.z, p.angle, cats.span * scale);
     else this.tile(cats, 28 * p.id + frame, p.x, p.z, p.angle, cats.span * scale);
   }
@@ -410,17 +430,44 @@ export class Overhead {
     const p = game.player,
       race = game.mode === 'race';
     const staged = game.staged;
-    const focus = staged ? { x: 0.081, z: 4.405 } : p;
+    // A centred two-shot keeps both paws and both landing points in sight
+    // after a heavy hit. On the other axis we can use the full long edge.
+    const other = game.mode === 'duel' ? game.cats[1 - p.i] : null;
+    const duelSpan = other
+      ? Math.max(
+          3.49,
+          (Math.abs(p.x - other.x) + 1.45) * Math.min(1, h / w),
+          ((Math.abs(p.z - other.z) + 1.47) * Math.min(1, w / h)) / 0.82
+        )
+      : 0;
+    const focus = other
+      ? { x: (p.x + other.x) / 2, z: (p.z + other.z) / 2 }
+      : staged
+        ? { x: 0.081, z: 4.405 }
+        : game.field
+          ? { x: game.field.x * 0.61 + p.x * 0.39, z: game.field.z * 0.61 + p.z * 0.39 }
+          : p;
     const heading = staged ? 0 : race ? track(p.s + 0.294).yaw : game.cameraYaw;
     const portrait = w < h;
     const target = race && !staged ? (portrait ? 0.615 : 0.632) : 0.542;
     const fast = p.boosting && this.shake;
     const span =
-      (staged ? 4.12 : race ? (portrait ? 4.358 : 5.81) : portrait ? 4.04 : 5.22) * (this.front ? 1.47 : 1) +
+      (staged
+        ? 4.12
+        : game.field
+          ? duelSpan || game.field.radius * 2.427
+          : race
+            ? portrait
+              ? 4.358
+              : 5.81
+            : portrait
+              ? 4.04
+              : 5.22) *
+        (this.front ? 1.47 : 1) +
       (fast && !portrait ? 0.52 : 0);
     const snap = this.snap || this.staged !== staged;
     this.yaw = snap ? heading : dampAngle(this.yaw, heading, race ? 9 : 21, dt);
-    this.span = snap ? span : damp(this.span, span, 6, dt);
+    this.span = snap ? span : damp(this.span, span, other && span > this.span ? 14 : 6, dt);
     this.staged = staged;
     this.snap = false;
     this.owner = game.owner;
@@ -438,7 +485,43 @@ export class Overhead {
     c.rotate(this.yaw);
     c.translate(-this.x, -this.z);
     this.stage(game, t);
-    this.resident(game.owner);
+    if (game.field) canvasFight(this, game, t);
+    const token = game.outing;
+    if (token?.active) {
+      const { px: x, pz: z, py: y, tx, tz } = token;
+      c.save();
+      c.strokeStyle = ['#ff335a', '#ffbb57', '#ff9850', '#45efc1'][game.map];
+      c.lineWidth = 0.027;
+      c.beginPath();
+      if (game.map === 0) c.arc(x, z, 0.221, 0, TAU);
+      else if (game.map === 3) c.arc(game.owner.x, game.owner.z, 0.55, 0, TAU);
+      else c.arc(tx, tz, 0.279, 0, TAU);
+      c.stroke();
+      if (game.map === 0) {
+        c.globalAlpha = 0.33;
+        c.beginPath();
+        c.moveTo(game.owner.x, game.owner.z);
+        c.lineTo(x, z);
+        c.stroke();
+        c.globalAlpha = 1;
+        c.beginPath();
+        c.arc(x, z, 0.083, 0, TAU);
+        c.fillStyle = '#ff0727';
+        c.fill();
+      } else if (game.map !== 3) {
+        c.drawImage(this.shadow, x - 0.239, z - 0.231, 0.48, 0.49);
+        this.tile(
+          items,
+          game.map === 1 ? 15 : 8,
+          x,
+          z - y * 0.083,
+          t * 2.43,
+          (game.map === 1 ? 0.466 : 0.429) + y * 0.126
+        );
+      }
+      c.restore();
+    }
+    if (!game.noOwner) this.resident(game.owner);
     for (let i = game.cats.length - 1; i >= 0; i--) {
       const a = game.cats[i];
       if (this.visible(a)) this.runner(a, a === game.player, t, game);

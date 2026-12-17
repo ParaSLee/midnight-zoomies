@@ -1,4 +1,7 @@
+import { scoreStep } from './arena-music.js';
 import { coats } from './coats.js';
+import { Speech } from './speech.js';
+import { clips, rateFor, takeFor } from './voices.js';
 import { Foley } from './foley.js';
 import { clamp, rng } from './math.js';
 const note = (n) => 440 * 2 ** ((n - 69) / 12);
@@ -32,6 +35,7 @@ export class Sound {
       comp.ratio.value = 5;
       this.effects.connect(this.main);
       this.foley = new Foley(c, this.effects);
+      this.speech = new Speech(c);
       this.music.connect(this.main);
       this.main.connect(comp);
       comp.connect(c.destination);
@@ -48,6 +52,7 @@ export class Sound {
   levels() {
     if (!this.ctx) return;
     const c = this.ctx;
+    if (this.paused || !this.s.sound || this.s.muted) this.speech.stop();
     this.effects.gain.setTargetAtTime(this.s.sound && !this.s.muted ? 0.85 : 0, c.currentTime, 0.027);
     this.music.gain.setTargetAtTime(
       !this.paused && this.s.music && !this.s.muted ? 0.329 : 0,
@@ -93,127 +98,10 @@ export class Sound {
     o.start(t, this.random() * 0.6);
     o.stop(t + dur + 0.01);
   }
-  // A voiced "ao" narrows into "wu". Two moving resonances give the
-  // vowel change its character. Vary register and timing for each coat.
-  yowl(id, volume, out, fast = false) {
-    const c = this.ctx,
-      t = c.currentTime;
-    const pitch = coats[id].voice;
-    const len = (fast ? 0.49 : 0.63) * (1.04 - (pitch - 0.82) * 0.19);
-    const env = c.createGain(),
-      osc = c.createOscillator(),
-      amp = env.gain;
-    osc.type = 'sawtooth';
-    env.connect(out);
-    for (const [f, stop, gain, q] of [
-      [853, 436, 0.56, 4.2],
-      [1674, 926, 0.25, 5.1],
-      [2866, 1981, 0.071, 2.8],
-    ]) {
-      const formant = c.createBiquadFilter(),
-        strength = c.createGain();
-      formant.type = 'bandpass';
-      formant.Q.value = q;
-      formant.frequency.setValueAtTime(f * pitch, t);
-      formant.frequency.linearRampToValueAtTime(f * 1.09 * pitch, t + len * 0.23);
-      exp(formant.frequency, stop * pitch, t + len * 0.74);
-      strength.gain.value = gain;
-      osc.connect(formant);
-      formant.connect(strength);
-      strength.connect(env);
-    }
-    for (const [u, h, v] of [
-      [0, 246, 0],
-      [0.056, 321, 0.23],
-      [0.164, 489, 0.54],
-      [0.3, 524, 0.58],
-      [0.43, 471, 0.37],
-      [0.56, 415, 0.5],
-      [0.69, 403, 0.45],
-      [0.86, 347, 0.31],
-      [1, 268, 0],
-    ]) {
-      osc.frequency.linearRampToValueAtTime(h * pitch, t + len * u);
-      amp.linearRampToValueAtTime(v * volume, t + len * u);
-    }
-    const vib = c.createOscillator(),
-      depth = c.createGain();
-    vib.frequency.value = 23 + 5 * id;
-    depth.gain.value = 10 * pitch;
-    vib.connect(depth);
-    depth.connect(osc.frequency);
-    for (const node of [osc, vib]) {
-      node.start(t);
-      node.stop(t + len + 0.013);
-    }
-    this.noise(1642, len, 0.043 * volume, 1.4, 0, 664, out);
-  }
-  meow(id = 0, volume = 1, out = this.effects) {
-    if (!this.ctx || !this.s.sound) return;
-    if (!this.foley.failed) {
-      const call = () =>
-        this.foley.play(
-          'call' + [0, 1, 2, 3, 3, 0][id],
-          0.637 * volume,
-          [0.875, 1.032, 0.741, 0.943, 0.716, 1.218][id] * this.random(0.974, 1.031),
-          out
-        );
-      if (this.foley.buffer) call();
-      else
-        this.foley.ready.then(() => {
-          if (!this.s.muted && !this.paused) call();
-        });
-      return;
-    }
-    const c = this.ctx,
-      t = c.currentTime,
-      pitch = coats[id].voice,
-      len = [0.62, 0.48, 0.71, 0.57, 0.75, 0.513][id];
-    const glide = [
-      [0, 419],
-      [0.11, 578],
-      [0.27, 827],
-      [0.4, 814],
-      [0.62, 697],
-      [0.81, 539],
-      [1, 448],
-    ];
-    const amp = c.createGain(),
-      gain = amp.gain;
-    const bus = c.createGain();
-    bus.gain.value = volume;
-    amp.connect(bus);
-    bus.connect(out);
-    for (let [u, v] of [
-      [0, 0],
-      [0.11, 0.23],
-      [0.29, 0.48],
-      [0.51, 0.34],
-      [0.84, 0.19],
-      [1, 0],
-    ])
-      gain.linearRampToValueAtTime(v, t + u * len);
-    for (let i = 1; i <= 6; i++) {
-      const o = c.createOscillator(),
-        g = c.createGain();
-      g.gain.value = [0.62, 0.31, 0.212, 0.086, 0.067, 0.022][i - 1];
-      o.type = 'sine';
-      for (let [u, v] of glide) o.frequency.linearRampToValueAtTime(pitch * i * v, t + u * len);
-      const vibr = c.createOscillator(),
-        depth = c.createGain();
-      vibr.frequency.value = 19;
-      depth.gain.value = 7 * i;
-      vibr.connect(depth);
-      depth.connect(o.frequency);
-      vibr.start(t);
-      vibr.stop(t + len);
-      o.connect(g);
-      g.connect(amp);
-      o.start(t);
-      o.stop(t + len + 0.01);
-    }
-    this.noise(1330, 0.21, 0.079, 1.2);
-    this.noise(720, 0.17, 0.05, 3, len * 0.75);
+  preview(skin, key) {
+    const clip = takeFor(skin, key);
+    if (!this.speech || !clip || !this.s.sound || this.s.muted) return;
+    this.speech.play({ line: clip.id, rate: rateFor(skin, clip) }, this.effects, 0.926, true);
   }
   chime(sequence, amp = 0.13, delay = 0.104) {
     sequence.forEach((value, i) => {
@@ -229,7 +117,20 @@ export class Sound {
     const { out, volume } = f.position(e.prop || e.p);
     const random = this.random;
     if (volume < 0.045 && (e.prop || e.p)) return;
+    if (clips[e.line] && e.p) {
+      if (this.paused || document.hidden) return;
+      const me = e.p === f.game?.player;
+      const duck = f.game?.player.speak > 0;
+      this.speech.play(e, out, me ? 1 : volume * (e.p.human ? 0.92 : duck ? 0.43 : 0.788));
+      return;
+    }
     switch (e.type) {
+      case 'talent':
+        if (e.kind === 'echo' || e.kind === 'stomp' || e.kind === 'ram') {
+          this.tone(177, 0.323, volume * 0.29, 'sine', 0, 36, out);
+          this.noise(174, 0.241, volume * 0.42, 0.95, 0, 1066, out);
+        } else this.chime([71, 78, 83], volume * 0.142, 0.046);
+        break;
       case 'click':
         this.tone(480, 0.081, 0.13, 'sine', 0, 694);
         this.tone(1194, 0.071, 0.066, 'triangle', 0.053);
@@ -243,26 +144,44 @@ export class Sound {
       case 'go':
         this.chime([76, 79, 83], 0.22, 0.065);
         this.noise(636, 0.39, 0.16, 0.42, 0, 2310);
-        if (!f.play('chirrup', 0.454, 1.41)) this.meow(e.skin || 0);
+        if (f.game?.mode !== 'battle') f.play('chirrup', 0.363, 1.41);
         break;
-      case 'answer':
-        this.yowl(e.skin, 0.665 * volume, out, f.game?.mode === 'race');
-        f.play('call' + [2, 0, 3, 1, 2, 1][e.skin], 0.234 * volume, coats[e.skin].voice * 1.04, out);
+      case 'whistle':
+        this.tone(1931, 0.21, volume * 0.058, 'sine', 0, 2261, out);
+        this.tone(2211, 0.138, volume * 0.036, 'sine', 0.115, 2193, out);
         break;
-      case 'meow':
-        this.meow(e.skin, volume, out);
-        if (e.challenge) this.yowl(e.skin, 0.49 * volume, out);
+      case 'playWin':
+        this.chime([74, 78, 81], 0.13, 0.047);
         break;
-      case 'huff':
-        this.noise(6791, 0.194, 0.212 * volume, 1.71, 0, 2846, out);
-        this.noise(3940, 0.217, 0.161 * volume, 1.85, 0.063, 5323, out);
+      case 'returnBall':
+      case 'bumpArena':
+        this.tone(171, 0.196, volume * 0.28, 'sine', 0, 61, out);
+        this.noise(461, 0.12, volume * 0.27, 0.73, 0, 164, out);
         break;
-      case 'chew':
-        for (let i = 0; i < 4; i++) {
-          const delay = i * (f.game?.mode === 'race' ? 0.111 : 0.15);
-          this.tone((388 - 17 * i) * coats[e.skin].voice, 0.082, volume * 0.082, 'triangle', delay, 248, out);
-          this.noise(1296, 0.056, volume * 0.113, 2.7, delay + 0.035, 592, out);
-        }
+      case 'arena':
+        this.chime([83, 88], volume * 0.12, 0.058);
+        break;
+      case 'damage':
+        if (e.power || e.armored)
+          this.tone(e.power ? 140 : 338, 0.2, volume * 0.284, 'triangle', 0, e.power ? 51 : 156, out);
+        if (e.power) this.noise(234, 0.247, volume * 0.72, 0.81, 0, 61, out);
+        break;
+      case 'knockout':
+        this.tone(184, 0.53, volume * 0.327, 'triangle', 0, 37, out);
+        this.noise(376, 0.29, volume * 0.51, 0.7, 0, 92, out);
+        this.chime(e.attacker === f.game?.player.i ? [72, 79, 84] : [60, 56], 0.099, 0.08);
+        break;
+      case 'clash':
+        this.noise(2048, 0.11, volume * 0.52, 1.27, 0, 373, out);
+        this.tone(261, 0.197, volume * 0.39, 'sine', 0, 74, out);
+        this.tone(1219, 0.372, volume * 0.117, 'triangle', 0.018, 1482, out);
+        break;
+      case 'flurry':
+        this.noise(672, 0.213, volume * 0.25, 0.73, 0, 1503, out);
+        break;
+      case 'sidestep':
+        this.noise(1273, 0.176, volume * 0.238, 0.47, 0, 213, out);
+        if (e.power) this.tone(713, 0.176, volume * 0.182, 'sine', 0.031, 1686, out);
         break;
       case 'clap':
         this.noise(2260, 0.107, volume * 0.486, 1.34, 0, 558, out);
@@ -285,7 +204,7 @@ export class Sound {
         break;
       case 'touch':
         if (e.soft) this.tone(141, 0.417, 0.084 * volume, 'triangle', 0, 81, out);
-        else this.meow(e.skin, 0.754 * volume, out);
+        else this.noise(742, 0.079, 0.1 * volume, 1.3, 0, 418, out);
         break;
       case 'groom':
         this.noise(974, 0.108, 0.109 * volume, 2.21, 0, 1934, out);
@@ -461,6 +380,11 @@ export class Sound {
       unit = 60 / tempo / 4;
     if (this.next < c.currentTime - 0.18) this.next = c.currentTime + 0.019;
     while (this.next < c.currentTime + 0.133) {
+      if (game.field) {
+        this.next += scoreStep(this, game, Math.max(0, this.next - c.currentTime));
+        this.beat++;
+        continue;
+      }
       const b = this.beat % 16,
         bar = Math.floor(this.beat / 16) % 8,
         base = [45, 45, 50, 52, 41, 43, 48, 52][bar];

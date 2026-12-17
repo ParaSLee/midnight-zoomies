@@ -9,7 +9,7 @@ import { createReplay } from '../tools/replay.mjs';
 const dt = 1 / 90;
 function setup(mode = 'race', ...args) {
   const events = [];
-  const game = new Game((e) => events.push(e));
+  const game = new Game((e) => events.push(e), { classic: true });
   game.reset(mode, ...args);
   const filter = (type) => events.filter((e) => e.type === type);
   const run = (seconds, read = {}) => {
@@ -345,7 +345,7 @@ test('Replaying recorded input reproduces all results without mutating the first
   assert.equal(tape.size, ticks.length);
   for (let i = 0; i < 2; i++) {
     tape.rewind();
-    const clone = new Game();
+    const clone = new Game(undefined, { classic: true });
     clone.reset('race');
     clone.replay = true;
     for (let j = 0; j < tape.size; j++) {

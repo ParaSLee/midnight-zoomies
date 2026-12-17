@@ -11,7 +11,7 @@ import { dist, angleDiff } from '../src/math.js';
 const dt = 1 / 90;
 function setup(map = 0) {
   const events = [];
-  const g = new Game((e) => events.push(e));
+  const g = new Game((e) => events.push(e), { classic: true });
   g.reset('free', 0, 1, 1, map);
   return { g, c: g.player, events };
 }

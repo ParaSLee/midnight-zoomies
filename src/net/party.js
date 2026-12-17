@@ -3,7 +3,7 @@ import { coats } from '../coats.js';
 import { SocketLink } from './socket.js';
 import { DirectLink } from './peer.js';
 import { RoomPanel } from './panel.js';
-import { parseRoom, addMember, changeCat } from './room.js';
+import { parseRoom, addMember, changeCat, availableModes } from './room.js';
 import { version, snapshot, restore, encodeInput, readInput, encodeEvent, decodeEvent } from './state.js';
 
 const tickRate = 90,
@@ -238,7 +238,8 @@ export class Party {
     if (!this.host || this.stage !== 'lobby') return;
     if (action === 'map') this.config.map = (this.config.map + 1) % maps.length;
     if (action === 'laps' && [1, 2, 3].includes(Number(arg))) this.config.laps = Number(arg);
-    if (action === 'mode' && ['free', 'race'].includes(arg)) this.config.mode = arg;
+    if (action === 'mode' && availableModes(this.members.length).some(([key]) => key === arg))
+      this.config.mode = arg;
     this.updateRoom();
   }
   leave(reason = '') {
@@ -302,7 +303,7 @@ export class Party {
     if (this.host) {
       if (this.stage === 'idle') {
         const { map, level, laps, skin } = this.settings;
-        this.config = { mode: 'free', map, level, laps };
+        this.config = { mode: 'battle', map, level, laps };
         addMember(this.members, 0, skin);
         this.lobby();
       } else {
@@ -390,6 +391,7 @@ export class Party {
       }
       if (this.stage === 'lobby') {
         addMember(this.members, id, data.skin);
+        if (this.config.mode === 'duel' && this.members.length > 2) this.config.mode = 'battle';
         if (this.pending === id) {
           this.pending = 0;
           this.code = '';
@@ -448,7 +450,8 @@ export class Party {
         else this.lobby();
         return;
       }
-      if (!Number.isInteger(data.r) || this.members.length < 2) throw new Error('房间信息无效');
+      if (!Number.isSafeInteger(data.r) || data.r < 1 || data.r > 1e8 || this.members.length < 2)
+        throw new Error('房间信息无效');
       if (this.game.multiplayer && this.stage !== 'loading' && this.round === data.r) {
         this.link.send({ k: 'ready', r: this.round }, 0);
         return;
@@ -519,6 +522,7 @@ export class Party {
         ...this.config,
         seats: this.members.map((m) => m.skin),
         seat: this.seat,
+        r: this.round,
       });
       this.panel.busy('正在进入' + maps[this.config.map].name + '…');
       await painting;
@@ -549,6 +553,7 @@ export class Party {
   }
   complete() {
     this.stage = 'result';
+    if (this.game.field) this.hooks.score();
     this.controls.clear();
     this.panel.result(this.game);
   }
@@ -565,7 +570,7 @@ export class Party {
     return this.remote;
   }
   afterStep() {
-    for (const c of this.remote) if (c) c.jump = c.paw = c.meow = false;
+    for (const c of this.remote) if (c) c.jump = c.paw = c.meow = c.chatter = c.dodge = false;
     if (++this.frame >= interval || this.game.phase !== this.lastPhase) this.publish();
     if (this.game.phase === 'result') this.complete();
   }
@@ -589,7 +594,7 @@ export class Party {
     const values = encodeInput(idle ? {} : this.controls.read(), idle ? {} : g.pressed, g.cameraYaw);
     const signature = values.join(',');
     const now = delay();
-    const tap = values[2] & 56;
+    const tap = values[2] & (56 | 64 | 1024);
     if (!tap && !neutral && now - this.lastSend < (signature === this.sent ? 124 : 15)) return;
     this.lastSend = now;
     this.sent = signature;

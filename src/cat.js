@@ -6,6 +6,7 @@ import { furMaterial, furMesh, fineHair } from './fur.js';
 import { buildHead } from './face.js';
 import { pawTarget, swipeReach, backLength, headDepth, swayAt } from './gait.js';
 import { coats } from './coats.js';
+import { buildBreed } from './breed.js';
 import { Stance } from './stance.js';
 import { Rig, unpack, detailLevels } from './rig.js';
 import skin from './assets/cat.bin';
@@ -93,7 +94,7 @@ export class Cat {
     this.coat = coats[id];
     this.fur = furMaterial(g, id);
     this.root = group(g.scene);
-    this.rig = new Rig(body, 24);
+    this.rig = new Rig(buildBreed(body, id), 24);
     this.stance = new Stance();
     this.tail = loft(15, 28, 5);
     this.furs = [furMesh(this.root, this.rig.geo, this.fur), furMesh(this.root, this.tail.geo, this.fur, 5)];
@@ -110,6 +111,7 @@ export class Cat {
     this.rig.setDetail(level);
     if (this.layers === n) return;
     this.layers = n;
+    if (this.id === 2) n = 1;
     if (n >= 5) this.strands ??= fineHair(this);
     if (this.strands) this.strands.visible = n >= 5;
     const shells = n > 5 ? 3 : Math.min(n, 4);
@@ -122,7 +124,7 @@ export class Cat {
   }
   place(x, y, z, yaw = 0, floor = 0) {
     this.root.position.set(x, y, z);
-    this.root.rotation.y = yaw;
+    this.root.rotation.set(0, yaw, 0, 'YXZ');
     this.shadow.position.set(x, floor + 0.002, z);
     this.shadow.rotation.y = yaw;
     this.shadow.scale.setScalar(1 + clamp(y - floor) * 0.21);
@@ -147,6 +149,8 @@ export class Cat {
     swipe = 0,
     aim = null,
     action = null,
+    fluff = 0,
+    sprawl = 0,
     save = false,
     menu = false,
     stumble = 0,
@@ -160,8 +164,25 @@ export class Cat {
     const { build, tail } = this.coat;
     const black = this.id === 4,
       calico = this.id === 5;
-    const width = build + (calico ? 0.071 : 0);
-    const faceWidth = black ? 1.107 : calico ? 1.071 : 1 + (build - 1) * 0.68;
+    // A defeated cat tips onto its flank, draws the forepaws up to its
+    // chest, pedals the hind legs and rolls back before standing again.
+    const fall = Math.abs(sprawl);
+    const tumble = sprawl * (1.781 + 0.103 * sin(t * 9.9));
+    this.root.rotation.z = tumble;
+    if (fall) {
+      sleep *= 1 - 0.78 * fall;
+      lean *= 1 - fall;
+      const shift = sin(tumble) * 0.217;
+      this.root.position.x += cos(this.root.rotation.y) * shift;
+      this.root.position.z -= sin(this.root.rotation.y) * shift;
+      look -= sprawl * 0.278;
+      up += fall * 0.11;
+    }
+    const bare = this.id === 2,
+      rex = this.id === 3;
+    const lift = bare ? 0 : fluff * (1 - sleep);
+    const width = build + (calico ? 0.071 : 0) + lift * 0.184;
+    const faceWidth = black ? 1.107 : calico ? 1.071 : rex ? 1.048 : 1 + (build - 1) * 0.68;
     const effect = (1 - sleep) * (1 - jump * 0.42);
     const arch = (action?.arch || 0) * effect;
     const pin = (action?.pin || 0) * effect;
@@ -178,7 +199,7 @@ export class Cat {
     const walk = run * (1 - gallop) * (1 - jump);
     const f = phase * TAU;
     const breath = 0.0035 * sin(t * 3.38) * (1 - run * 0.7);
-    const high = (1 - 0.37 * sleep) * (1 + (build - 1) * 0.53);
+    const high = (1 - 0.37 * sleep) * (1 + (build - 1) * 0.53 + lift * 0.151);
     if (terrain) this.shadow.position.y = Math.max(this.shadow.position.y, terrain.surface + 0.002);
     const slash = swipeReach(swipe);
     const brace = aim?.clap ? slash : 0;
@@ -268,14 +289,28 @@ export class Cat {
       high,
       calico ? 1.308 : width
     );
-    pose(M[4], 4, P[4], pitch, yaw, roll, black ? 1.052 : 1, faceWidth, black ? 0.956 : 1);
+    pose(
+      M[4],
+      4,
+      P[4],
+      pitch,
+      yaw,
+      roll,
+      black ? 1.052 : rex ? 0.936 : 1,
+      faceWidth,
+      black ? 0.956 : rex ? 0.894 : 1
+    );
     this.head.matrix.copy(M[4]);
     this.head.matrixWorldNeedsUpdate = true;
-    world.makeRotationY(this.root.rotation.y).multiply(M[4]);
+    world.makeRotationFromEuler(this.root.rotation).multiply(M[4]);
     const uniforms = this.fur.uniforms;
     uniforms.headBasis.value.setFromMatrix4(world);
     uniforms.wind.value = run;
-    uniforms.arch.value = arch;
+    uniforms.arch.value = uniforms.posture.value = arch;
+    uniforms.liftHair.value = lift;
+    // The raised guard hairs are visible on rivals and low quality too.
+    if (!this.strands && lift > 0.094) this.strands = fineHair(this);
+    if (this.strands) this.strands.visible = this.layers >= 5 || lift > 0.094;
     this.sweep.value = run * 0.028 - 0.021 * speak - 0.013 * slash + 0.004 * sin(t * 2.73) + 0.023 * sleep;
     const closing = step(0.104, 0, Math.abs(mod(t + 0.384, 4.82) - 2.78));
     uniforms.peek.value = peek;
@@ -307,11 +342,22 @@ export class Cat {
       pose(
         local,
         i,
-        bind[i],
+        bare || rex
+          ? b
+              .copy(bind[i])
+              .addScaledVector(a.set(i === 5 ? -1 : 1, rex ? -1.1 : -0.342, -0.28), rex ? 0.009 : 0.006)
+          : bind[i],
         0.44 * run + 0.12 * sleep + 0.09 * stumble + 0.12 * peek + 0.536 * pin + (calico ? 0.102 : 0),
         twitch + (i === 5 ? 1 : -1) * 0.297 * pin,
-        (i === 5 ? 1 : -1) * (0.13 * run + 0.22 * sleep + twitch + 0.398 * pin + (calico ? 0.168 : 0)),
-        black ? 0.91 : calico ? 0.89 : this.id === 2 ? 1.082 : 1
+        (i === 5 ? 1 : -1) *
+          (0.13 * run +
+            0.22 * sleep +
+            twitch +
+            0.398 * pin +
+            (calico ? 0.168 : rex ? 0.213 : bare ? 0.082 : 0)),
+        black ? 0.91 : calico ? 0.89 : bare ? 1.592 : rex ? 1.323 : 1,
+        bare ? 1.378 : rex ? 1.456 : 1,
+        bare ? 1.146 : rex ? 1.296 : 1
       );
       M[i].multiplyMatrices(M[4], local);
     }
@@ -326,7 +372,13 @@ export class Cat {
         wrist = P[i + 2],
         foot = P[i + 3];
       pawTarget(paw, leg, phase, speed, run, gallop, jump, rise, sleep, swipe, aim, action);
-      const { x, y, z, curl, outside, lift } = terrain ? terrain.support(paw) : paw;
+      if (fall) {
+        const kick = 0.5 + 0.5 * sin(time * 15.77 + leg * Math.PI);
+        paw.y = mix(paw.y, rear ? 0.041 + 0.112 * kick : 0.124 + 0.031 * kick, fall);
+        paw.z = mix(paw.z, rear ? 0.057 + 0.087 * kick : -0.211 + 0.041 * kick, fall);
+        paw.curl = mix(paw.curl, rear ? -0.339 : -0.761, fall);
+      }
+      const { x, y, z, curl, outside, lift } = terrain && !fall ? terrain.support(paw) : paw;
       foot.set(x, y, z);
       const advance = clamp((z - bind[i + 3].z) * 0.31, -0.067, 0.067);
       if (rear) {
@@ -356,7 +408,8 @@ export class Cat {
       segment(M[i + 2], i + 2, wrist, foot);
       pose(M[i + 3], i + 3, foot, curl, -side * 0.04);
       const shadow = this.stepShadows[leg];
-      const floor = terrain ? paw.level : this.shadow.position.y;
+      const floor = terrain && !fall ? paw.level : this.shadow.position.y;
+      if (fall > 0.11) shadow.visible = false;
       const offset = floor - this.shadow.position.y;
       shadow.position.set(foot.x, 0.0023 + offset, z - 0.009);
       shadow.opacity *=
@@ -364,6 +417,20 @@ export class Cat {
         (1 - step(0.027, 0.128, Math.abs(offset)));
     }
     this.rig.update();
+    if (fall) {
+      // Project the actual skinned silhouette into floor space, so the
+      // narrower Sphynx can roll without floating like the longhair.
+      const pos = this.rig.geo.attributes.position.array,
+        ids = this.rig.used;
+      const s = sin(tumble),
+        co = cos(tumble);
+      let low = Infinity;
+      for (let i = 0, n = ids ? ids.length : pos.length / 3; i < n; i++) {
+        const j = (ids ? ids[i] : i) * 3;
+        low = Math.min(low, pos[j] * s + pos[j + 1] * co);
+      }
+      this.root.position.y += 0.003 * fall - low;
+    }
 
     // A travelling wave lags the pelvis. The tip curls independently at rest.
     let { x: tx, y: ty, z: tz } = tmp.set(0, 0.266, 0.176).applyMatrix4(M[2]);
@@ -374,20 +441,29 @@ export class Cat {
       r = mix(r, -0.371 + 0.39 * u + 0.18 * sin(f - 4 * u) + 0.24 * tailUp, run);
       r += jump * (0.34 * u - 0.23 * rise);
       r += arch * (1.024 - 0.847 * u + 0.28 * sin(time * 25 - 2 * u)) + wash * 0.32 * (1 - u);
+      r = mix(r, 1.164 - 0.438 * step(0.719, 1, u) + 0.114 * sin(21 * t - u * 8), lift * 0.763);
       r = mix(r, -0.65 * (1 - step(0, 0.46, u)), sleep);
       r *= step(-0.04, 0.24, u);
-      const h =
+      let h =
         (0.37 + 0.12 * run) * wave +
         0.136 * (1 - run) +
         0.91 * lean * step(0, 0.86, u) +
         sleep * 3.56 * u +
         arch * 0.45 * sin(time * 14.45 - 4.72 * u);
+      if (fall) {
+        r = mix(r, 0.081 + 0.31 * sin(t * 5.42 - 3 * u), fall);
+        h = mix(h, Math.sign(sprawl) * (0.591 + 0.33 * wave) * step(0.06, 0.53, u), fall);
+      }
       const w = (0.0203 - 0.0076 * u + 0.0095 * (1 - step(0.0, 0.22, u))) * (1 - 0.99 * step(0.889, 1, u));
       const point = this.tailPoints[i];
       point[0] = tx;
       point[1] = ty;
       point[2] = tz;
-      point[3] = w * (tail + 0.52 * arch + (calico ? 0.418 * sin(PI * u) : 0));
+      point[3] =
+        w *
+        (tail +
+          (bare ? 0 : 0.345 * arch + lift * (0.911 + 0.776 * sin(PI * u))) +
+          (calico ? 0.418 * sin(PI * u) : 0));
       point[4] = h;
       point[5] = r;
       const dx = 0.029 * sin(h) * cos(r),

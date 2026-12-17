@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { breedSurface } from './breed.js';
 import { groom } from './groom.js';
 import { litCode } from './graphics.js';
 import { texture } from './rig.js';
@@ -18,6 +19,7 @@ const vertex =
 attribute vec3 rest;
 attribute float part;
 uniform float shellCount;
+uniform float liftHair;
 uniform int coat;
 uniform float arch;
 uniform float wind;
@@ -47,6 +49,14 @@ void main(){
     if(bodyPart==5)len=.023;
   }
   len*=1.+arch*(1.-leg)*.61;
+  float back=smoothstep(.172,.329,p.y)*(1.-smoothstep(.146,.205,-p.z));
+  float raised=liftHair*(bodyPart==5?.516:back);
+  len+=raised*(.031+.011*sin(p.z*168.+p.x*74.));
+  if(coat==3){
+    float curl=sin(297.*p.z+sin(p.x*123.)*.531+p.y*131.);
+    len*=.815+.371*curl;
+  }
+  groom=mix(groom,vec3(0.,.527,.261),raised);
   vec3 direction=n*(.82-.17*shell)+(groom-n*dot(groom,n))*(.63+wind*.48)*(.43+shell);
   vec4 wp=modelMatrix*vec4(position+direction*shell*len,1.);
   vNormalW=(vec4(normalMatrix*n,0.)*viewMatrix).xyz;
@@ -59,6 +69,7 @@ void main(){
 const fragment =
   vary +
   litCode +
+  breedSurface +
   `
 #ifdef STRAND
  varying float shift;
@@ -66,6 +77,7 @@ const fragment =
 #endif
 uniform int coat;
 uniform sampler2D surfaceTex;
+uniform float posture;
 uniform float closed;
 uniform float call;
 uniform samplerCube roomCube;
@@ -95,7 +107,7 @@ vec3 eyeColor(vec2 xy,float side,vec3 p,vec3 V){
   float beam=n2(vec2(theta*127.,rad*.9))-.5;
   float fil=n2(vec2(theta*26.,rad*2.2))-.5;
   vec3 iris=coat==0?vec3(.876,.637,.253):coat==1?vec3(.675,.739,.411):
-            coat==2?vec3(.559,.719,.509):coat==4?vec3(1.042,.717,.149):
+            coat==2?vec3(.475,.833,.706):coat==3?vec3(.392,.721,1.01):coat==4?vec3(1.042,.717,.149):
             coat==5?vec3(.687,.683,.327):vec3(.774,.823,.298);
   iris=mix(iris,vec3(.493,.32,.109),.514*(1.-smoothstep(.42,.81,rad)));
   float web=n2(vec2(theta*74.+3.9*fil,rad*4.3+beam*1.6))-.5;
@@ -136,6 +148,11 @@ vec3 eyeColor(vec2 xy,float side,vec3 p,vec3 V){
   float caustic=(1.-smoothstep(.018,.097,abs(rad-.782)))*smoothstep(.324,.734,-uv.y);
   spec+=caustic*vec3(.258,.167,.084)*(.914+fil*.41);
   // A lid shadows the upper limbus, particularly on the squinting calico.
+  if(coat==2||coat==3){
+    float shade=smoothstep(-.042,.77,uv.y);
+    spec*=mix(.837,.42,shade);
+    eye*=1.-.283*shade;
+  }
   if(coat>=4){
     float shade=smoothstep(-.17,.729,uv.y);
     spec*=mix(.62,.29,shade);
@@ -168,10 +185,14 @@ void main(){
   float eyeGate=face*step(.242,-p.z);
   float lids=max(0.,closed-peek*(side<0.?.857:.278));
   vec2 xy=vec2(ax-.0342,p.y-.4033);
+  if(coat==2)xy=vec2(ax-.0344,p.y-.402)*vec2(1.018,1.053);
+  if(coat==3)xy=vec2(ax-.0351,p.y-.4017)*vec2(1.017,1.022);
   if(coat==4)xy=vec2(ax-.0311,p.y-.4008)*vec2(1.243,1.213);
   if(coat==5)xy=vec2(ax-.0326,p.y-.4016)*vec2(1.191,1.182);
   xy.x*=side;
   vec2 lid=vec2(xy.x*side,xy.y-xy.x*side*(coat==5?.076:.133));
+  if(coat==2)lid.y-=lid.x*.079;
+  if(coat==3)lid.y*=.956;
   if(coat==4)lid.y*=.864;
   if(coat==5)lid.y*=1.141;
   float w=lid.x/.01535;
@@ -216,23 +237,14 @@ void main(){
   }else{
     float sock=p.z<0.?.077:.058;
     mask*=edge(q.y-sock+side*.012);
-    if(coat==3){
-      mask=max(mask,edge(q.y-.27));
-      float bibEdge=min(.358-q.y-.094*q.x,.021+.11*(q.y-.371)-abs(q.x));
-      float moustache=oval(q,vec3(-.009,.36,-.284),vec3(.016,.011,.012));
-      float cap=min(max(q.y-.358-.043*q.x,-bibEdge),-moustache);
-      mask=mix(mask,edge(cap),face);
-    }
   }
   float grainLight=.56*(fiber+clump)+.51*(grain.g-.5);
   vec3 milk=vec3(.93,.918,.887);
   vec3 dark=vec3(.082,.081,.095)*(.58+.75*coatShade);
   vec3 col;
-  if(coat==1 || coat==2){
+  if(coat==1){
     vec3 amber=mix(vec3(.422,.183,.067),vec3(1.,.719,.411),smoothstep(.113,.73,coatShade));
-    vec3 brown=tex*vec3(.753,.823,1.01);
-    if(tail)brown=vec3(.473,.388,.31)*(1.-tip*.63);
-    if(coat==1){
+    {
       // Curving mackerel stripes on the flanks turn into bracelets on the legs.
       float t=q.z*106.+sin(q.y*21.+side*.7)*1.64+sin(q.z*54.)*.59+side*1.24;
       float band=sin(t+sin(q.z*67.+q.y*33.)*.31);
@@ -244,9 +256,8 @@ void main(){
       vec3 ginger=mix(vec3(.628,.287,.095),vec3(1.,.761,.468),smoothstep(.163,.73,base-.259*stripes));
       dark=tail?amber:mix(ginger,amber,.245+face*.755);
     }
-    if(coat==2)dark=brown;
     col=mix(milk,dark,mask);
-    col=mix(col,coat==1?mix(amber,tex,step(.75,coatShade)):brown,face);
+    col=mix(col,mix(amber,tex,step(.75,coatShade)),face);
   }else{
     float crease=smoothstep(.063,.411,coatShade);
     vec3 trim=mix(vec3(.583,.495,.423),milk,.877+.123*crease);
@@ -254,6 +265,65 @@ void main(){
     // The warm translucent ear lining shows through a dark coat.
     float inner=face*smoothstep(.427,.449,p.y)*smoothstep(.029,.046,ax)*smoothstep(.198,.232,-p.z);
     col=mix(col,tex*vec3(.75,.677,.699)+vec3(.011,.004,.008),inner*smoothstep(.16,.411,tex.r)*.76);
+  }
+  float skinSpec=0.;
+  if(coat==2 || coat==3){
+    float grizzle=n3(p*103.)-.5;
+    float cloud=n3(p*36.)-.5;
+    float haze=n3(p*16.)-.5;
+    float earPanel=smoothstep(.427,.442,p.y)*smoothstep(.023,.052,ax)*smoothstep(.172,.214,-p.z);
+    float cartilage=earPanel*(.17+.8*smoothstep(.237,.698,tex.r));
+    if(coat==2){
+      // Warm skin through slate points. Thin cartilage transmits the warm
+      // key, and grazing angles show a peach rim instead of guard hairs.
+      float colorZone=max(oval(p,vec3(.051,.324,.115),vec3(.126,.1,.111)),
+                    oval(p,vec3(-.056,.274,-.102),vec3(.093,.126,.103)));
+      float cap=(p.y-.409)+p.x*.134+min(.03,(p.z+.266)*.36);
+      cap=max(cap,min((ax-.021)+(p.y-.395)*.832,p.y-.389-.389*p.x));
+      float pigment=mix(colorZone,cap,face);
+      float dusk=smoothstep(-.009,.016,pigment+.027*haze+.011*cloud+.003*grizzle);
+      if(tail)dusk=.51+.44*smoothstep(.169,.82,st.y);
+      vec3 rose=vec3(.922,.696,.633);
+      vec3 slate=vec3(.539,.456,.482);
+      col=mix(rose,slate,dusk);
+      col+=vec3(.058,.033,.028)*(haze+.44*cloud+grizzle*.16);
+      col=mix(col,mix(vec3(.708,.371,.361),vec3(.963,.631,.513),tex.r),cartilage);
+      if(!tail){
+        float whisker=length((vec2(ax,p.y)-vec2(.018,.365))/vec2(.02,.014));
+        float follicle=smoothstep(.824,.96,n2(floor(p.xy*212.+p.z*41.)));
+        follicle*=smoothstep(.263,.287,-p.z)*(1.-smoothstep(.7,1.,whisker));
+        col*=1.-follicle*.169;
+        float archLine=1.-smoothstep(.031,.18,abs(orbit-1.453-.044*cloud));
+        col*=1.-eyeGate*archLine*(.125+.143*grizzle);
+        col+=vec3(.119,.061,.035)*cartilage*max(0.,.71-grizzle);
+      }
+      float fold=tail?.04:folds(p,face,leg,posture,grizzle+.55*cloud);
+      float pores=(n3(p*1460.)-.5)*.159+grizzle*.029;
+      float raised=fold*(.71+.17*cloud)*detail;
+      n=microNormal(n,vPos,-.00176*raised+pores*.000486);
+      col*=1.-.29*raised+pores*.447*detail;
+      col*=1.-.081*eyeGate*(1.-smoothstep(1.23,2.26,orbit));
+      mask=dusk;dark=milk=col;
+      grainLight*=.11;
+      skinSpec=1.;
+    }else{
+      float points=face*(1.-smoothstep(.028,.098,length(vec3(p.x,(p.y-.383)*1.43,(p.z+.286)*1.07))));
+      points=max(points,smoothstep(.406,.456,p.y)*(1.-smoothstep(.178,.219,p.z)));
+      float foot=(1.-smoothstep(.021,.135,p.y+cloud*.017));
+      float coatMask=tail?.866+.127*st.y:max(points,foot);
+      coatMask=clamp(coatMask+.16*cloud+.09*grizzle+.116*haze,0.,1.);
+      float whorl=waves(p,detail);
+      float ringlet=(tail?.619:(1.-face*.921)*(1.-leg*.712));
+      #ifndef STRAND
+      n=microNormal(n,vPos,.00136*whorl*ringlet*detail);
+      #endif
+      milk=vec3(.985,.855,.697);
+      dark=vec3(.282,.167,.144);
+      mask=coatMask;
+      col=mix(milk,dark,coatMask);
+      col*=1.+(.089*haze+.14*cloud+.086*grizzle+.232*(whorl-.674)*ringlet);
+      col=mix(col,vec3(.831,.484,.425),cartilage*.872);
+    }
   }
   if(coat==4){
     // A cool sheen across a very dark base, a tiny tuft on the chest.
@@ -298,6 +368,7 @@ void main(){
   float mouth=face*smoothstep(.266,.273,-p.z)*(1.-smoothstep(.36,.372,p.y))*
       (1.-smoothstep(.16,.45,coatShade))*(1.-smoothstep(.019,.027,ax));
   if(coat==4)col=mix(col,tex*vec3(.331,.216,.231),max(nose,ear*.59));
+  else if(coat==2||coat==3)col=mix(col,tex*vec3(.863,.664,.593),max(nose,mouth));
   else col=mix(col,tex*vec3(1.,.849,.821),max(max(nose,mouth),ear));
   float wet=0.;
   if(nose>.018){
@@ -322,7 +393,7 @@ void main(){
     wet+=.47*skin*nostril*(1.-smoothstep(.11,.443,abs(h-.073)))*s;
   }
   if(eyeGate>0.&&orbit<1.52){
-    vec3 lidTint=coat==1?vec3(.874,.544,.25):coat==2?vec3(.433,.336,.255):mask>.53?dark:milk;
+    vec3 lidTint=coat==1?vec3(.874,.544,.25):coat==2?col*vec3(.864,.79,.788):coat==3?col*.89:mask>.53?dark:milk;
     col=mix(col,lidTint,1.-smoothstep(1.,1.31,orbit));
     if(tex.g>tex.r*1.13 && tex.g>tex.b) col=lidTint;
     float fold=(1.-smoothstep(.00034,.00468,abs(seam-.00071)))*smoothstep(.51,.991,lids);
@@ -361,7 +432,12 @@ void main(){
   vec3 nn=normalize(n+(grain-.5)*.074*detail);
   float roots=.929+.071*shell;
   float ao=(.76+.24*smoothstep(.0,.193,p.y))*roots;
-  vec3 shade=lightSurface(col,nn,vPos,.017+nose*.36,ao,.47+shell*.23);
+  vec3 shade=lightSurface(col,nn,vPos,.017+nose*.36+skinSpec*.113,ao,.47+shell*.23-skinSpec*.29);
+  if(coat==2){
+    float gloss=pow(sat(dot(nn,normalize(v+normalize(vec3(-.687,.938,.315))))),23.);
+    shade+=vec3(.161,.129,.104)*gloss*(.56+mood*.47);
+    shade+=vec3(.133,.05,.023)*(.21+ear)*rim;
+  }
   shade+=rim*vec3(.17,.15,.11)*shell*(.75+grainLight)+vec3(.28,.236,.211)*wet;
   if(!tail){
     float jaw=exp(-abs((p.y-.305)*36.))*smoothstep(.102,.193,-p.z);
@@ -429,6 +505,7 @@ export function furMaterial(g, coat) {
     uniforms: {
       coat: { value: coat },
       shellCount: { value: 5 },
+      liftHair: { value: 0 },
       headBasis: { value: new T.Matrix3() },
       call: { value: 0 },
       pupil: { value: 0.55 },
@@ -436,6 +513,7 @@ export function furMaterial(g, coat) {
       peek: { value: 0 },
       wind: { value: 0 },
       arch: { value: 0 },
+      posture: { value: 0 },
       glance: { value: new T.Vector2() },
     },
   });

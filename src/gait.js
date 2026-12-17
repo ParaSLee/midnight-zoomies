@@ -129,6 +129,14 @@ export function pawTarget(
       x += 0.045 * side * stamp;
       curl -= 0.47 * stamp;
     }
+    if (leg === 0 && action.offer) {
+      // One paw remains high while the other stamps. Start the return
+      // stroke from this position instead of snapping to the floor.
+      x = mix(x, -0.096, action.offer);
+      z = mix(z, -0.282, action.offer);
+      y = mix(y, 0.271 + 0.009 * sin(11 * action.age), action.offer);
+      curl = mix(curl, -0.39, action.offer);
+    }
     if (lick) {
       x = mix(x, -0.027, lick);
       z = mix(z, -0.29, lick);
@@ -161,7 +169,7 @@ export function pawTarget(
     jump < 0.01 &&
     (!swipe || !swing) &&
     !(action?.stamp && !rear) &&
-    !(action?.groom && !leg);
+    !((action?.groom || action?.offer) && !leg);
   out.x = x;
   out.y = y;
   out.z = z;

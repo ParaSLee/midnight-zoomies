@@ -2,6 +2,10 @@ import { icon, face, photo } from '../art.js';
 import { maps } from '../level.js';
 import { coats } from '../coats.js';
 import { difficulty } from '../game.js';
+import { availableModes } from './room.js';
+import { inArena, arenaList, goal, roundSeconds } from '../battle.js';
+import { activityNames } from '../outing.js';
+import { resultBoard } from '../match-ui.js';
 import { timeText } from '../math.js';
 import { drawQR, copyField, Scanner } from './codes.js';
 
@@ -126,7 +130,7 @@ export class RoomPanel {
       <ol class="netGuide">
         <li>在电脑上<a href="${pack}" download="lan.zip" rel="noopener noreferrer">下载开房包</a>并解压，推荐 <a href="https://nodejs.org/zh-cn/download" target="_blank" rel="noopener noreferrer">Node.js 22</a> 或更新版。</li>
         <li>双击 <code>Start-Mac.command</code> 或 <code>Start-Windows.cmd</code>，保持窗口开启。</li>
-        <li>在新打开的本机页面点「好友联机」创建房间。</li>
+        <li>在新打开的本机页面点「联机」创建房间。</li>
         <li>点「邀请好友」让朋友扫码。旧手机可以选轻量版邀请。</li>
       </ol>
       ${btn('back', '返回联机', 'prev', true)}`,
@@ -256,7 +260,17 @@ export class RoomPanel {
         ? btn('invite', '邀请好友', 'qr')
         : '';
     const venue = maps[map];
-    const course = `<div class="netMap">${photo(map)}<div><b>${venue.name}</b><small>${venue.location} · ${venue.metres} m</small></div>
+    const modes = availableModes(r.members.length);
+    const desc = inArena(mode)
+      ? arenaList[map].name
+      : mode === 'free'
+        ? activityNames[map]
+        : venue.metres + ' m';
+    const rule =
+      mode === 'free'
+        ? '全队共享捣蛋分和四项任务。'
+        : `${roundSeconds} 秒，先击倒 ${goal} 次获胜。${mode === 'duel' ? '只有你和好友。' : n < 4 ? '空位由电脑猫补齐。' : ''}`;
+    const course = `<div class="netMap">${photo(map)}<div><b>${venue.name}</b><small>${venue.location} · ${desc}</small></div>
       ${r.host ? '<button data-cmd="net-map" aria-label="切换地图">切换' + icon('next') + '</button>' : ''}</div>`;
     this.show(
       'lobby',
@@ -270,18 +284,7 @@ export class RoomPanel {
           ${invite}
         </div>
         <div class="netOptions">
-          ${
-            r.host
-              ? switches(
-                  'mode',
-                  [
-                    ['free', '一起捣蛋'],
-                    ['race', '竞速赛'],
-                  ],
-                  mode
-                )
-              : '<b>' + (mode === 'free' ? '一起捣蛋' : '竞速赛') + '</b>'
-          }
+          ${r.host ? switches('mode', modes, mode) : '<b>' + modes.find(([key]) => key === mode)[1] + '</b>'}
           ${course}
           ${
             mode === 'race'
@@ -296,7 +299,7 @@ export class RoomPanel {
                     laps
                   )
                 : `<p>${laps} 圈 · ${difficulty[level].title}难度</p>`
-              : '<p>共享捣蛋分和任务，一起吵醒主人。</p>'
+              : '<p>' + rule + '</p>'
           }
         </div>
       </div>
@@ -341,16 +344,19 @@ export class RoomPanel {
     const list = rows.map(
       (s) => `<div class="netRank${s.skin === game.skin ? ' mine' : ''}">
       <strong>${s.rank}</strong>${face(s.skin)}
-      <b>${coats[s.skin].name}${s.skin === game.skin ? ' · 你' : ''}<small>${s.dnf ? '未完赛' : s.sleepWin ? '装睡成功' : '被抓现行'}</small></b>
+      <b>${coats[s.skin].name}${s.skin === game.skin ? ' · 你' : ''}<small>${s.dnf ? '未完赛' : '已完赛'}</small></b>
       <time>${s.dnf ? '—' : timeText(s.time)}<small>${s.score} 捣蛋分</small></time></div>`
     );
     const h = this.party.host;
     $('hud').hidden = true;
     this.show(
       'result',
-      '好友竞速榜',
-      `<p class="netIntro">${maps[game.map].name} · ${game.laps} 圈 · ${game.runners.length === 4 ? '四人赛' : '含陪跑猫的总名次'}</p>
-      <div class="netRanks">${list.join('')}</div>
+      game.field ? '' : '好友竞速榜',
+      (game.field
+        ? resultBoard(game)
+        : `<p class="netIntro">${maps[game.map].name} · ${game.laps} 圈 · ${game.runners.length === 4 ? '四人赛' : '含陪跑猫的总名次'}</p>
+      <div class="netRanks">${list.join('')}</div>`) +
+        `
       <div class="netButtons">${
         h
           ? btn('room', '回到大厅', 'group') +
@@ -364,7 +370,7 @@ export class RoomPanel {
           : btn('leave', '离开房间', 'home')
       }</div>
       ${h ? '' : '<p class="netWait">等待房主开始下一局…</p>'}`,
-      'FINISH',
+      game.field ? '' : 'FINISH',
       '',
       ''
     );

@@ -26,30 +26,30 @@ export const coats = [
     fur: '#e69146',
   },
   {
-    name: '芝麻',
+    name: '皮蛋',
     trait: '闪电回手',
     voice: 0.88,
-    tail: 0.9,
-    build: 0.94,
-    breed: '狸花猫',
+    tail: 0.63,
+    build: 0.88,
+    breed: '斯芬克斯无毛猫',
     color: 0xffbb3d,
     ink: '#ffbf46',
-    eyes: '#e7bd54',
-    base: '#e4d4b9',
-    fur: '#716154',
+    eyes: '#9adac2',
+    base: '#e7b8a0',
+    fur: '#826b74',
   },
   {
-    name: '煤球',
+    name: '泡芙',
     trait: '横着走路',
     voice: 1.08,
     tail: 0.94,
     build: 0.965,
-    breed: '燕尾服猫',
+    breed: '德文卷毛猫',
     color: 0x9570fa,
     ink: '#ac8aff',
-    eyes: '#f2cb55',
-    base: '#fff5de',
-    fur: '#242635',
+    eyes: '#89c6ec',
+    base: '#f0dec6',
+    fur: '#704535',
   },
   {
     name: '墨宝',
@@ -83,13 +83,19 @@ export const validSkin = (i) => Number.isInteger(i) && i >= 0 && i < coats.lengt
 
 // On a solo outing bring the two photo cats together. Never reuse a coat in
 // the same game. Cameras and animations are keyed by coat, controls by seat.
-export function lineup(skin, map, mode, seats = []) {
+export function lineup(skin, map, mode, seats = [], round = 0, rival = -1) {
   const first = validSkin(skin) ? skin : 0;
   const ids = [first];
   const add = (n) => {
     if (validSkin(n) && !ids.includes(n) && ids.length < 4) ids.push(n);
   };
   for (const n of seats) add(n);
+  if (mode === 'duel' && seats.length < 2) add(rival);
+  if (mode === 'battle' || mode === 'duel') {
+    for (let i = 0; i < coats.length; i++)
+      add((first + 1 + ((map + round + i) % (coats.length - 1))) % coats.length);
+    return ids;
+  }
   if (mode === 'free' && ids.length === 1) {
     add((first + 1 + (map % 3)) % 4);
     add(first === 5 ? 4 : 5);

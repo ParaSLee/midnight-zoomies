@@ -49,9 +49,11 @@ export function choosePath(game, c, usual) {
 // point on the lane. Never reset a displaced cat to its track coordinates.
 export function visit(game, c, dt) {
   const r = c.response;
-  if (!r && !c.excursion) return false;
+  const prize = game.outing;
+  const lure = !r && prize?.active && prize.rival === c.i && prize.age > 0.62;
+  if (!r && !lure && !c.excursion) return false;
   const v = (c.excursion ??= { time: 0, repath: 0 });
-  const other = r && game.cats[r.target];
+  const other = lure ? { x: prize.px, z: prize.pz, y: 0 } : r && game.cats[r.target];
   let target = other;
   let speed = 0;
   if (other) {
@@ -61,9 +63,10 @@ export function visit(game, c, dt) {
     const d = dist(c, other);
     const canFollow = c.ground && Math.abs(c.y - other.y) < 0.25 && visible(c, other, 0.077, game.opaque);
     if (canFollow) {
-      if (r.kind === 'retort' && r.age > 0.206 && r.age < 1.36 && c.id !== 4 && d < 1.64)
+      if (lure) speed = clamp(d * 4.62, 0, 1.64);
+      else if (r.kind === 'retort' && r.age > 0.206 && r.age < 1.36 && c.id !== 4 && d < 1.64)
         speed = clamp((d - 0.588) * 6, 0, 1.81);
-      if (r.kind === 'wu' && r.age > 0.291 && r.age < 1.125 && d < 2.963)
+      if (r?.kind === 'wu' && r.age > 0.291 && r.age < 1.125 && d < 2.963)
         speed = clamp((d - 0.657) * 3.87, 0, 1.15);
     }
   } else {
@@ -107,7 +110,7 @@ export function visit(game, c, dt) {
   const face = home ? v.home.yaw : Math.atan2(c.x - target.x, c.z - target.z);
   const sideways = r?.kind === 'crab' ? c.nudge || 1 : 0;
   const delta = angleDiff(c.angle, face);
-  const turning = other && r.kind === 'wu' && r.age < 0.243;
+  const turning = other && r?.kind === 'wu' && r.age < 0.243;
   c.attention = damp(c.attention, other ? clamp(delta, -0.871, 0.871) : 0, 12, dt);
   const desired = face + sideways * 1.11;
   const limit = dt * (turning ? 0.96 : other ? 6.72 : 8.11);

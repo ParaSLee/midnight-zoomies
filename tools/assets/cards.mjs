@@ -82,7 +82,7 @@ try {
       g.camera.position.y += 0.007;
       g.camera.position.z += 0.52;
       g.camera.lookAt(target);
-      g.camera.fov = 24.3;
+      g.camera.fov = id === 2 ? 29.7 : id === 3 ? 27.8 : 24.3;
       g.camera.updateProjectionMatrix();
       g.post.lens.value = 0.479;
       g.post.sharpness.value = 13;

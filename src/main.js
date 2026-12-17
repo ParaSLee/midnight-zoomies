@@ -7,16 +7,27 @@ import { Sound } from './sound.js';
 import { Input } from './input.js';
 import { Replay } from './replay.js';
 import { Film } from './film.js';
+import { Ringside } from './ringside.js';
 import { UI } from './ui.js';
 import { Party } from './net/party.js';
 import { clamp } from './math.js';
 
+import { readChallenge } from './challenge.js';
+import { scorePoster, copyFight, invite } from './scorecard.js';
+import { tourPanel } from './tour-ui.js';
+import { proceed, settle } from './tour.js';
+import { inArena, scoreBattle } from './battle.js';
+import { voicePanel, chooseVoice } from './voice-ui.js';
+import { voiceChoice, resumeCalls } from './voices.js';
 const storeKey = 'midnight-zoomies.v1';
 const query = new URLSearchParams(location.search);
+const challenge = readChallenge(query.get('fight'));
 const phone = matchMedia('(pointer:coarse)').matches || (navigator.maxTouchPoints > 0 && innerWidth < 1100);
 const settings = {
   sound: true,
   music: true,
+  voice: 0,
+  classic: false,
   muted: false,
   night: true,
   skin: 0,
@@ -36,6 +47,7 @@ try {
     }
   }
 } catch {}
+settings.voice = voiceChoice(settings.voice);
 settings.map = clamp(Math.round(settings.map), 0, maps.length - 1);
 settings.skin = clamp(Math.round(settings.skin), 0, coats.length - 1);
 // Opening a character link previews that cat without replacing a returning
@@ -123,7 +135,10 @@ async function main() {
   const sound = new Sound(settings);
   const sample = new FrameBlend();
   const tape = new Replay();
-  let lastResult = null;
+  let lastResult = null,
+    roundIndex = 0;
+  const played = coats.map(() => 0);
+  let tapeStart = 0;
   const ui = new UI(command, settings, phone, !!view.lite);
   const controls = new Input(game, view, ui, sound, command);
   let previous = 0,
@@ -160,6 +175,10 @@ async function main() {
     pause() {
       command('pause');
     },
+    score() {
+      scoreBattle(settings, game);
+      save();
+    },
     capture() {
       sample.capture(game);
     },
@@ -195,17 +214,47 @@ async function main() {
   }
   game.onEvent = (e) => {
     if (e.type === 'reset') return;
+    if (e.type === 'meow' && e.p?.human && !game.replay && !party.guest) played[e.p.id] = e.p.callPosition;
     if (game.multiplayer) {
       if (e.type === 'result') return;
       party.collect(e);
       if (e.to >= 0 && e.to !== game.player.i) return;
     }
+    if (game.field && !game.replay && !game.multiplayer) tape.contact(game, e);
     view.effect(e);
     sound.event(e);
     ui.event(e, game);
     if (e.type === 'result') {
       if (game.replay) {
         endReplay();
+        return;
+      }
+      if (game.field) {
+        const record = game.field.tour ? settle(settings, game) : scoreBattle(settings, game);
+        save();
+        controls.clear();
+        // Save the finished table separately. Leaving a replay halfway
+        // through must not replace it with provisional scores.
+        const cats = game.cats.map(({ id, i, kos, dealt, hp, defeats }) => ({
+          id,
+          i,
+          kos,
+          dealt,
+          hp,
+          defeats,
+        }));
+        const battle = {
+          mode: game.mode,
+          skin: game.skin,
+          level: game.level,
+          map: game.map,
+          field: game.field,
+          elapsed: game.elapsed,
+          cats,
+          player: cats[0],
+        };
+        lastResult = { battle, record };
+        ui.battleResults(battle, record);
         return;
       }
       const k = recordKey(e.stats),
@@ -227,23 +276,53 @@ async function main() {
     view.front = view.cinema = false;
     view.movie = null;
     controls.clear();
-    ui.results(lastResult.stats, lastResult.improved);
+    if (lastResult.battle) ui.battleResults(lastResult.battle, lastResult.record);
+    else ui.results(lastResult.stats, lastResult.improved);
   }
-  function reset(mode = 'menu', replaying = false, round = null) {
+  function reset(mode = 'menu', replaying = false, round = null, rival = -1, tour = null, contest = null) {
     acc = 0;
     time = 0;
+    sound.speech?.stop();
     controls.clear();
     if (replaying) tape.rewind();
     else {
       tape.clear();
       lastResult = null;
     }
-    if (round) game.reset(mode, round.seats[0], round.laps, round.level, round.map, round.seats, round.seat);
-    else game.reset(mode, settings.skin, settings.laps, settings.level, settings.map);
+    if (round)
+      game.reset(mode, round.seats[0], round.laps, round.level, round.map, round.seats, round.seat, {
+        round: round.r,
+      });
+    else {
+      if (replaying) {
+        tour = lastResult.battle?.field.tour;
+        contest = lastResult.battle?.field.contest;
+      }
+      const seed =
+        contest?.round ??
+        tour?.round ??
+        (inArena(mode) ? (replaying ? lastResult.battle.field.round : roundIndex++) : 0);
+      if (replaying && lastResult.battle) rival = lastResult.battle.cats[1].id;
+      game.reset(
+        mode,
+        settings.skin,
+        settings.laps,
+        contest?.level ?? tour?.level ?? settings.level,
+        settings.map,
+        [],
+        0,
+        { round: seed, rival: contest?.rival ?? tour?.rival ?? rival, classic: settings.classic, tour }
+      );
+      if (contest) game.field.contest = contest;
+    }
+    if (mode !== 'menu') {
+      if (!replaying) tapeStart = played[game.skin];
+      for (const cat of game.runners) resumeCalls(cat, replaying ? tapeStart : played[cat.id]);
+    }
     game.replay = replaying;
     sample.reset(game);
     view.reset(game);
-    view.movie = replaying ? new Film(tape.route) : null;
+    view.movie = replaying ? (game.field ? new Ringside(tape.events) : new Film(tape.route)) : null;
     view.cinema = replaying && settings.shake;
     if (mode === 'menu') ui.menu();
     else ui.begin(game, view.cinema);
@@ -353,12 +432,23 @@ async function main() {
   function command(cmd) {
     if (changing || lost || view.photo) return;
     if (cmd !== 'pause' || !document.hidden) sound.unlock();
-    if (cmd !== 'volume' && !cmd.startsWith('skin-')) sound.event({ type: 'click' });
+    if (cmd !== 'volume' && !cmd.startsWith('listen-') && !cmd.startsWith('skin-'))
+      sound.event({ type: 'click' });
     const [key, arg] = cmd.split('-');
     if (key === 'net') return party.command(cmd);
     if (party.loading) return;
+    if (ui.modal === 'voices') {
+      if (['listen', 'tab', 'pin', 'shuffle', 'audible'].includes(key))
+        return chooseVoice(ui, key, arg, sound, apply);
+      sound.speech?.stop(-1);
+    }
+    if (key === 'voices' && !game.replay && game.phase !== 'result') {
+      if (game.mode !== 'menu' && ui.modal !== 'pause') command('pause');
+      voicePanel(ui, game, sound);
+      return;
+    }
     if (key === 'photo') return takePhoto();
-    if (['laps', 'level', 'music', 'sound', 'shake', 'quality', 'tips', 'night'].includes(key)) {
+    if (['laps', 'level', 'music', 'sound', 'shake', 'quality', 'tips', 'night', 'classic'].includes(key)) {
       settings[key] = ['laps', 'level', 'quality'].includes(key) ? Number(arg) : !!Number(arg);
       if ((key === 'sound' || key === 'music') && settings[key]) settings.muted = false;
       apply();
@@ -409,8 +499,72 @@ async function main() {
       case 'map':
         return changeMap(Number(arg));
       case 'replay':
-        if (lastResult && tape.size) reset('race', true);
+        if (lastResult && tape.size) reset(lastResult.battle?.mode || 'race', true);
         break;
+      case 'choose':
+        if (game.field && !game.multiplayer) ui.rivals(game);
+        break;
+      case 'scores':
+        if (lastResult?.battle) ui.battleResults(lastResult.battle, lastResult.record);
+        break;
+      case 'bout': {
+        const id = Number(arg);
+        if (!game.multiplayer && game.field && validSkin(id) && id !== game.skin)
+          reset('duel', false, null, id);
+        break;
+      }
+      case 'poster':
+        if (lastResult?.battle && !game.field?.tour && game.phase === 'result')
+          return scorePoster(ui, lastResult.battle);
+        break;
+      case 'copyfight':
+        if (ui.modal === 'poster') return copyFight();
+        break;
+      case 'decline':
+      case 'accept': {
+        if (!challenge || ui.modal !== 'invite' || game.mode !== 'menu') break;
+        const url = new URL(location.href);
+        url.searchParams.delete('fight');
+        try {
+          history.replaceState(null, '', url.href);
+        } catch {}
+        ui.close();
+        if (key === 'decline') return;
+        settings.skin = challenge.skin;
+        ui.skin(settings.skin);
+        reset();
+        return changeMap(challenge.map).then(() => {
+          if (!lost && settings.map === challenge.map)
+            reset(challenge.mode, false, null, -1, null, challenge);
+        });
+      }
+      case 'tour':
+        if (!game.multiplayer && (game.mode === 'menu' || (game.phase === 'result' && game.field?.tour)))
+          tourPanel(ui, game.phase === 'result');
+        break;
+      case 'station':
+      case 'skill': {
+        if (ui.modal !== 'tour' || game.multiplayer || !ui.pendingTour) break;
+        const stop = proceed(settings, ui.pendingTour, key === 'skill' ? arg : '');
+        if (!stop) break;
+        ui.pendingTour = null;
+        save();
+        reset();
+        return changeMap(stop.map).then(() => {
+          if (!lost && settings.map === stop.map) reset('duel', false, null, stop.rival, stop);
+        });
+      }
+      case 'next': {
+        if (game.multiplayer || !game.field || game.phase !== 'result') break;
+        const mode = game.mode;
+        reset();
+        const next = (settings.map + 1) % maps.length;
+        return changeMap(next).then(() => {
+          if (!lost && settings.map === next) reset(mode);
+        });
+      }
+      case 'battle':
+      case 'duel':
       case 'race':
       case 'free':
         reset(key);
@@ -431,10 +585,19 @@ async function main() {
         game.reset('menu', settings.skin, settings.laps, settings.level, settings.map);
         view.reset(game);
         view.pounce = 1;
+        sound.speech?.stop(-1);
         sound.event({ type: 'select', id: settings.skin });
         break;
       case 'restart':
-        reset(game.mode);
+        if (game.field?.tour && game.phase === 'result') return tourPanel(ui, true);
+        reset(
+          game.mode,
+          false,
+          null,
+          game.mode === 'duel' ? game.cats[1].id : -1,
+          game.field?.tour,
+          game.field?.contest
+        );
         break;
       case 'home':
         reset('menu');
@@ -466,6 +629,13 @@ async function main() {
         } else settings.muted = !settings.muted;
         apply();
         sound.event({ type: 'click' });
+        break;
+      case 'job':
+        if (!game.outing || !game.jobs[Number(arg)]) break;
+        ui.job = ui.job === game.jobs[Number(arg)] ? null : game.jobs[Number(arg)];
+        ui.guideAt = 0;
+        ui.trail = null;
+        ui.tasks(game, true);
         break;
       case 'tasks':
         ui.taskClosed = !ui.taskClosed;
@@ -507,7 +677,7 @@ async function main() {
           game.step(step, input, party.inputs());
           party.afterStep();
         } else {
-          if (game.mode === 'race' && !game.paused) tape.record(game, input);
+          if ((game.mode === 'race' || game.field) && !game.paused) tape.record(game, input);
           game.step(step, input);
         }
       }
@@ -694,7 +864,8 @@ async function main() {
     loader.remove();
   }
   previous = performance.now();
-  party.openInvite();
+  if (challenge && !location.hash && game.mode === 'menu') invite(ui, challenge);
+  else party.openInvite();
   window.dispatchEvent(new Event('game-ready'));
   requestAnimationFrame(loop);
 }

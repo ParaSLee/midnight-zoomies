@@ -2,6 +2,16 @@ import { coats, validSkin } from '../coats.js';
 import { maps } from '../level.js';
 import { difficulty } from '../game.js';
 
+export const roomModes = [
+  ['battle', '乱斗'],
+  ['duel', '单挑'],
+  ['free', '探索'],
+  ['race', '竞速'],
+];
+export function availableModes(count) {
+  return count > 2 ? roomModes.filter(([mode]) => mode !== 'duel') : roomModes;
+}
+
 export function addMember(members, id, requested) {
   if (!Number.isInteger(id) || id < 0 || id >= 4) return;
   const current = members.find((m) => m.id === id);
@@ -50,7 +60,7 @@ export function parseRoom(data, id) {
   }
   const { mode, map, level, laps } = config;
   if (
-    !['race', 'free'].includes(mode) ||
+    !availableModes(list.length).some(([key]) => key === mode) ||
     !Number.isInteger(map) ||
     !maps[map] ||
     !Number.isInteger(laps) ||

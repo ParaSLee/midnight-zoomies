@@ -2,9 +2,12 @@
 // Input is scripted, but the browser drives both the game and the renderer.
 import assert from 'node:assert/strict';
 import { open } from './browser.mjs';
+import { createBrawler } from './brawl.mjs';
 import { createReplay } from './replay.mjs';
 import { maps } from '../src/level.js';
 
+const mode = process.env.MODE || 'battle';
+assert.ok(['battle', 'duel', 'race'].includes(mode));
 const mobile = process.env.TOUCH === '1';
 const lite = process.env.LITE === '1';
 const cycles = Number(process.env.CYCLES || 1);
@@ -43,12 +46,12 @@ try {
     startMs: Math.round(performance.now()),
     browser: navigator.userAgent,
   }));
-  console.log(JSON.stringify({ ...info, cpu }));
+  console.log(JSON.stringify({ ...info, mode, cpu }));
   assert.equal(info.renderer, lite ? '2D' : '3D');
   for (let round = 0; round < cycles; round++) {
     for (const id of list) {
       const result = await page.evaluate(
-        async ({ id, duration, src }) => {
+        async ({ id, duration, src, mode }) => {
           const { dev: d } = window;
           if (d.game.mode !== 'menu') d.reset('menu');
           const start = performance.now();
@@ -56,7 +59,7 @@ try {
           if (d.game.map !== id) throw Error('Could not load requested map');
           const readyMs = Math.round(performance.now() - start);
           const input = (0, eval)('(' + src + ')')();
-          d.reset('race');
+          d.reset(mode);
           const read = d.controls.read;
           d.controls.read = () => input(d.game);
           const frame = () => new Promise(requestAnimationFrame);
@@ -95,7 +98,7 @@ try {
             paused: d.game.paused,
           };
         },
-        { id, duration, src: createReplay.toString() }
+        { id, duration, mode, src: (mode === 'race' ? createReplay : createBrawler).toString() }
       );
       console.log(JSON.stringify({ round: round + 1, map: maps[id].name, ...result }));
       assert.equal(result.glError, 0);

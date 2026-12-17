@@ -51,3 +51,21 @@ node tools/assets/audio.mjs raw/sounds
 更新 `furniture.bin` 或 `objects.bin` 后，运行 `node tools/assets/distance.mjs` 重建两份模型库共用的远景索引。这个步骤只用仓库内的两份压缩模型。加载器会按相同的模型顺序读取索引。
 
 动作数据、模型和图片变动后，重新生成对应的图片并构建两个入口。用 `npm test` 和 `npm run test:browser` 检查动作接触与离线载入。
+
+## 生成猫语库
+
+日常开发直接使用提交的 `src/assets/voices.mp3` 和 `src/assets/voices.js`。需要修改台词或重新录制时，使用 Python 3.12、FFmpeg 和单独的工作目录。模型与原录音只用于离线处理。
+
+1. 下载 [sherpa-onnx 的 Kokoro 多语言模型 v1.1](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2)。此版本使用的归档 SHA-256 为 `b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed`。解压到 `.shots/voice-work/kokoro-multi-lang-v1_1/`，该目录包含 `model.onnx`、`voices.bin`、`tokens.txt`、`lexicon-zh.txt` 和 `espeak-ng-data/`。
+2. 按[猫语库来源表](../../CREDITS.md#猫语库)中的编号，将 39 份原始 MP3 放入 `.shots/voice-work/raw/`，文件名使用四位数字，如 `0098.mp3`。时间码对应原 MP3，重新编码可能移动剪切点。
+3. 在仓库根目录执行下列命令。设置 `FFMPEG` 可指定工具路径。
+
+```sh
+python3.12 -m venv .shots/voice-tools
+.shots/voice-tools/bin/python -m pip install -r tools/assets/requirements-voices.txt
+.shots/voice-tools/bin/python tools/assets/voices.py .shots/voice-work
+npm test
+npm run test:browser
+```
+
+`takes/` 会缓存朗读结果，修改台词或参数后需删除对应的语音缓存再运行。`cuts/` 保留经过处理的单条 WAV 供试听。片段按发声角色和台词键编号，在成品 MP3 中保留静音间隔，口型按每秒 40 个样本记录。更新素材时应同时提交音频和索引。

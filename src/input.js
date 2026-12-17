@@ -1,6 +1,6 @@
 import { coats } from './coats.js';
 import { clamp } from './math.js';
-const actions = { Space: 'jump', KeyE: 'paw', KeyF: 'meow', KeyQ: 'center' };
+const actions = { Space: 'jump', KeyE: 'paw', KeyF: 'meow', KeyR: 'chatter', KeyQ: 'center' };
 const specials = new Set([
   'KeyW',
   'KeyD',
@@ -64,8 +64,12 @@ export class Input {
         return;
       }
       if (e.code === 'Escape' || e.code === 'KeyP') {
-        if (['help', 'settings', 'maps', 'mapError'].includes(ui.modal))
+        if (['help', 'settings', 'voices', 'maps', 'mapError'].includes(ui.modal))
           command(game.mode === 'menu' ? 'close' : 'pause');
+        else if (ui.modal === 'poster') command('scores');
+        else if (ui.modal === 'invite') command('decline');
+        else if (ui.modal === 'tour') command(game.phase === 'result' ? 'scores' : 'close');
+        else if (ui.modal === 'rivals') command(game.phase === 'result' ? 'scores' : 'pause');
         else if (ui.modal === 'pause') command('resume');
         else if (ui.modal === 'result') command('home');
         else if (game.mode !== 'menu') command('pause');
@@ -75,14 +79,19 @@ export class Input {
         command('restart');
         return;
       }
+      if (e.code === 'KeyV' && (!ui.modal || ui.modal === 'pause' || ui.modal === 'voices')) {
+        command(ui.modal === 'voices' ? (game.mode === 'menu' ? 'close' : 'pause') : 'voices');
+        return;
+      }
       if (ui.modal) return;
       if (game.mode === 'menu') {
-        if (e.code === 'Enter' || e.code === 'Space') command('race');
+        if (e.code === 'Enter' || e.code === 'Space') command('battle');
         if (e.code === 'ArrowLeft' || e.code === 'ArrowRight')
           command('skin-' + ((game.skin + (e.code === 'ArrowRight' ? 1 : coats.length - 1)) % coats.length));
         return;
       }
       this.key.add(e.code);
+      if (e.code === 'KeyC' && game.field) game.tap('dodge');
       if (actions[e.code]) game.tap(actions[e.code]);
     };
     window.addEventListener('keydown', down);
@@ -120,7 +129,11 @@ export class Input {
         ) {
           sound.unlock();
           view.pounce = 1;
-          sound.event({ type: 'meow', skin: game.skin });
+          sound.preview(
+            game.skin,
+            this.ui.settings.voice ||
+              [1, 9, 41, 42, 43, 8, 33, 46][(this.audition = (this.audition ?? -1) + 1) % 8]
+          );
         }
         return;
       }
@@ -157,7 +170,7 @@ export class Input {
             ui.root.classList.add('steering');
           }
           this.stick(e, state);
-        } else if (name === 'jump' || name === 'meow' || name === 'paw') game.tap(name);
+        } else if (['jump', 'meow', 'chatter', 'paw', 'dodge'].includes(name)) game.tap(name);
       } else if (game.mode === 'free' && game.phase === 'playing' && !this.hold('cam')) {
         target = e.target;
         this.pointers.set(e.pointerId, {
@@ -272,6 +285,10 @@ export class Input {
         keys('ShiftLeft', 'ShiftRight') ||
         this.hold('boost') ||
         (this.game.mode === 'race' ? z > 0.57 : !!this.pad.extend),
+      meowHeld: keys('KeyF') || this.hold('meow'),
+      chatterHeld: keys('KeyR') || this.hold('chatter'),
+      pawHeld: keys('KeyE') || this.hold('paw'),
+      voice: this.ui.settings.voice,
       nap: keys('KeyC') || this.hold('nap'),
     };
   }

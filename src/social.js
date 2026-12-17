@@ -2,10 +2,23 @@ import { angleDiff, clamp, sin, cos, dist, step, PI } from './math.js';
 import { pawAt, swipeDuration } from './gait.js';
 import { aimPaw, openPath, push, swept } from './impact.js';
 import { visible } from './navigation.js';
+import { hit, tense } from './battle.js';
+import { speak } from './voices.js';
 
 // Timings are measured by the simulation, including during replays and when
 // the renderer skips a frame. Targets are seat numbers, never object cycles.
-const blank = () => ({ age: 0, arch: 0, pin: 0, jaw: 0, stamp: 0, groom: 0, flinch: 0, twist: 0, blink: 0 });
+const blank = () => ({
+  age: 0,
+  arch: 0,
+  pin: 0,
+  jaw: 0,
+  stamp: 0,
+  groom: 0,
+  flinch: 0,
+  twist: 0,
+  blink: 0,
+  offer: 0,
+});
 export function resetSocial(c) {
   c.act = blank();
   c.response = c.aim = c.excursion = c.pad = null;
@@ -35,7 +48,17 @@ export function callCompanions(game, caller) {
   const range = free ? 4.74 : 3.38;
   const listeners = [];
   for (const c of game.cats) {
-    if (c === caller || c.finish || c.chatCD > 0 || c.guard > 0.33 || c.speak > 0.54) continue;
+    if (
+      c === caller ||
+      c.finish ||
+      c.out ||
+      c.commandLock ||
+      c.heldCall ||
+      c.chatCD > 0 ||
+      c.guard > 0.33 ||
+      c.speak > 0.54
+    )
+      continue;
     const d = Math.hypot(dist(c, caller), c.y - caller.y);
     if (d >= range || !visible(c, caller, 0.024, game.partitions)) continue;
     listeners.push({ c, d });
@@ -81,6 +104,7 @@ export function catSlap(game, c, q, p) {
   flinch(q, x, z, 1.26);
   push(q, x, z, game.mode === 'race' ? 2.62 : 1.94, 1.27);
   c.claws++;
+  hit(game, c, q);
   c.socialCD = Math.max(0.91, c.socialCD);
   game.event('slap', {
     p: q,
@@ -89,6 +113,9 @@ export function catSlap(game, c, q, p) {
     skin: q.id,
     counter: !!c.counter,
   });
+  if (c.counter) speak(game, c, 'back', 'voice', {}, 1, !c.human);
+  speak(game, q, ['oops', 'why', 'cat19', 'brawl', 'mad', 'cat9'][(q.id + c.claws) % 6]);
+  if (game.field || q.out) return;
   if (c.human) game.award(55, game.mode === 'race' ? '抢位' : '猫猫拳', q, true, c);
   if (q.human) {
     q.response = null;
@@ -99,11 +126,13 @@ export function catSlap(game, c, q, p) {
   } else react(q, 'wash', c, 1.41);
 }
 
-export function offering(c) {
+// Show the prompt once the pad is clearly raised. Keep accepting a touch
+// during its descent. Contact, facing and distance are still checked live.
+export function offering(c, accepting = false) {
   return (
     !c.human &&
     !c.swipe &&
-    (c.act.groom > 0.381 || (c.response?.kind === 'wu' && c.act.age >= 0.678 && c.act.age < 1.286))
+    (c.act.groom > 0.381 || (c.response?.kind === 'wu' && c.act.offer > (accepting ? 0.06 : 0.79)))
   );
 }
 
@@ -142,11 +171,11 @@ export function canMeet(c, q) {
   );
 }
 export function offerPaw(game, c) {
-  if (game.mode !== 'free' || !c.aim) return;
+  if ((!game.field && game.mode !== 'free') || !c.aim) return;
   const q = game.cats[c.aim.target];
   if (!canMeet(c, q)) return;
   // A grooming friend already has one paw raised and may play along.
-  if (c.human && offering(q)) {
+  if (!game.field && c.human && offering(q, true)) {
     react(q, 'clap', c, 0.59);
     game.swipe(q, true);
     return;
@@ -178,6 +207,27 @@ export function resolvePaws(game) {
     pawAt(b, b.aim.leg, paw2);
     if (swept(a.pad, paw1, paw2, paw2.x - b.pad.x, paw2.y - b.pad.y, paw2.z - b.pad.z) > 0.078 ** 2) continue;
     if (!openPath(paw1, paw2, 0.009)) continue;
+    if (game.field) {
+      // Two real pad contacts within the same wind-up block both attacks.
+      // There is no first-seat advantage, including over a LAN connection.
+      for (const [c, q] of [
+        [a, b],
+        [b, a],
+      ]) {
+        c.struck = true;
+        c.guard = 0.29;
+        c.clash = 0.354;
+        c.strikeLock = 0.063;
+        c.flurry = c.comboHits = c.chainCD = 0;
+        c.attackCD = 0.41;
+        tense(c, 17, 19);
+        push(c, c.x - q.x, c.z - q.z, 2.1, 1.44);
+      }
+      game.event('clash', { p: a, other: b.i });
+      speak(game, a, 'wait');
+      speak(game, b, 'why');
+      continue;
+    }
     for (const [c, q] of [
       [a, b],
       [b, a],
@@ -193,6 +243,8 @@ export function resolvePaws(game) {
       push(c, c.x - q.x, c.z - q.z, 0.59, 0.71);
     }
     game.event('clap', { p: a, other: b.i });
+    speak(game, a, 'peace', 'voice', {}, 1.06, !a.human);
+    speak(game, b, 'deal', 'voice', {}, 1, true);
     const human = a.human ? a : b.human ? b : null;
     if (human) game.award(86, '默契击掌', human, true, human);
   }
@@ -213,6 +265,7 @@ export function catBump(game, a, b, speed, nx, nz) {
       c.socialCD = 2.8;
     }
     game.event('spring', { p: a, other: b.i });
+    speak(game, a, 'launch');
   } else if (speed > 0.11) {
     const victim = a.human ? b : a,
       friend = victim === a ? b : a;
@@ -233,6 +286,7 @@ export function touched(game, c, kind, nx, nz, speed) {
     c.nudge = Math.sign(nx * cos(c.angle) - nz * sin(c.angle)) || 1;
   } else {
     c.response = null;
+    tense(c, 64, 15);
     flinch(c, nx, nz, 1.23);
     c.speed *= 0.63;
     const catchHand = kind === 'caught';
@@ -244,12 +298,26 @@ export function touched(game, c, kind, nx, nz, speed) {
       game.mode === 'race' ? 0 : catchHand ? 1.83 : 1.39
     );
   }
+  speak(
+    game,
+    c,
+    soft
+      ? 'cat52'
+      : kind === 'caught'
+        ? 'please'
+        : kind === 'foot'
+          ? 'ouch'
+          : kind === 'hand'
+            ? 'why'
+            : 'cat20'
+  );
   game.event('touch', { p: c, kind: calm && kind !== 'perch' ? 'rub' : kind, skin: c.id, soft });
 }
 
 export function socialTick(game, c, dt) {
   const a = c.act;
   a.arch = a.pin = a.jaw = a.groom = a.stamp = a.twist = a.blink = a.flinch = 0;
+  a.offer = Math.max(0, a.offer - dt * 7.2);
   const free = game.mode === 'free';
   const r = c.response;
   if (r) {
@@ -278,18 +346,28 @@ export function socialTick(game, c, dt) {
           (0.3 + 0.28 * cos((u - 1.48) * 42)) * beat(u, 1.399, 1.49, 1.94, 2.062);
         if (u >= 0.481 && r.stage === 0) {
           r.stage++;
-          c.speak = free ? 0.67 : 0.51;
-          game.event('answer', { skin: c.id, p: c, source: r.target });
+          const choice = ['wu', 'where', 'quiet', 'wu'][c.replyIndex++ % 4];
+          speak(game, c, choice, 'answer', { source: r.target }, free ? 1.02 : 1.36);
         }
         if (u >= 1.122 && r.stage === 1) {
           r.stage++;
-          game.event('huff', { skin: c.id, p: c });
+          speak(game, c, 'cat' + (44 + (c.id % 4)), 'huff', {}, 1.36);
         }
         if (u >= 1.41 && r.stage === 2) {
           r.stage++;
-          game.event('chew', { skin: c.id, p: c });
+          if (!c.commandLock)
+            speak(
+              game,
+              c,
+              ['nei', 'chatter', 'pair', 'nei'][(c.replyIndex - 1) % 4],
+              'chew',
+              {},
+              free ? 1.07 : 1.16,
+              true
+            );
         }
         if (!mild) {
+          if (other.human && c.ground) a.offer = beat(u, 0.412, 0.648, 1.405, 1.724) * step(0.92, 0.729, gap);
           a.stamp = beat(u, 0.894, 1.054, 1.081, 1.198);
           if (u >= 1.199 && r.stage < 4 && !r.stamped && c.ground) {
             r.stamped = true;
@@ -325,6 +403,7 @@ export function socialTick(game, c, dt) {
           if (t > 0.43 && !r.washed) {
             r.washed = true;
             game.event('groom', { p: c });
+            speak(game, c, c.id === 4 ? 'rare' : 'wash');
           }
         }
         if (
@@ -357,7 +436,7 @@ export function socialTick(game, c, dt) {
     a.blink = Math.max(a.blink, 0.861 * w);
     a.twist += c.nudge * 0.341 * w;
   }
-  if (!c.human && !r && !c.socialCD && !c.guard && c.ground && c.nap < 0.1) {
+  if (!game.field && !c.out && !c.human && !r && !c.socialCD && !c.guard && c.ground && c.nap < 0.1) {
     const other = game.cats.find((q) => q.human && !q.napTime && near(c, q, 0.704));
     if (!other) c.prank = 0;
     else if (free && (c.prank += dt) > 0.41) react(c, 'wash', other, 1.57);

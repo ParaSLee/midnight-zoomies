@@ -1,8 +1,22 @@
+import { outingList, beginOuting, requestPlay, interact } from './outing.js';
 import { surfaceAt } from './surfaces.js';
 import { Dynamics } from './rigid.js';
 import { watchNearby, wander, visit } from './curiosity.js';
 import { exposeScore, setupScores, updateOrder, summary } from './score.js';
+import {
+  inArena,
+  prepareFighter,
+  createField,
+  fightMove,
+  recoverSwing,
+  roundTick,
+  temperament,
+  restFighter,
+  bristle,
+  shout,
+} from './battle.js';
 import { lineup } from './coats.js';
+import { initVoice, calls, speak, voicePose } from './voices.js';
 import {
   callCompanions,
   catSlap,
@@ -70,6 +84,8 @@ const resetTimers = [
   'stun',
   'swipe',
   'speak',
+  'callHold',
+  'commandLock',
   'daze',
   'wobble',
   'vault',
@@ -127,6 +143,8 @@ function slot(id, i) {
   for (const key of resetTimers) obj[key] = 0;
   obj.human = i === 0;
   resetSocial(obj);
+  initVoice(obj, mapId * 71 + i * 9);
+  prepareFighter(obj);
   return obj;
 }
 function fishAt(s, lane, y) {
@@ -270,32 +288,41 @@ export const taskList = [
 ];
 
 export class Game {
-  constructor(onEvent = () => {}) {
+  constructor(onEvent = () => {}, defaults = {}) {
+    this.defaultClassic = !!defaults.classic;
     this.onEvent = onEvent;
     this.reset('menu', 0);
   }
-  reset(mode, skin = 0, laps = 1, level = 1, map = mapId, seats = [], seat = 0) {
+  reset(mode, skin = 0, laps = 1, level = 1, map = mapId, seats = [], seat = 0, options = {}) {
     selectMap(map);
     this.map = mapId;
     this.bedside = standPoint(bed);
     this.opaque = solids.filter((b) => b.h > 1.317);
     this.partitions = this.opaque.filter((b) => b.wall);
     this.mode = mode;
+    this.classic = (mode === 'race' || mode === 'free') && (options.classic ?? this.defaultClassic);
+    this.noOwner = inArena(mode) || mode === 'menu' || (mode === 'race' && !this.classic);
     this.replay = false;
     this.laps = laps;
     this.level = level;
     this.skin = skin;
-    this.random = rng(9457 + level * 31 + skin * 51);
-    this.phase = mode === 'race' ? 'countdown' : mode === 'free' ? 'playing' : 'menu';
+    this.random = rng(9457 + level * 31 + skin * 51 + (inArena(mode) ? (options.round || 0) * 53 : 0));
+    this.phase = mode === 'race' ? 'countdown' : mode === 'free' || inArena(mode) ? 'playing' : 'menu';
     this.paused = false;
     this.elapsed = 0;
     this.time = 0;
     this.countdown = mode === 'race' ? 2.7 : 0;
     this.countDigit = 0;
-    this.cats = lineup(skin, mapId, mode, seats).map(slot);
+    this.cats = lineup(skin, mapId, mode, seats, options.round, options.rival).map(slot);
+    if (mode === 'duel') this.cats.length = 2;
     for (const cat of this.cats) cat.human = cat.i < Math.max(1, seats.length);
     setupScores(this, seat);
+    this.field = inArena(mode)
+      ? createField(this, options.round || 0, mode === 'duel' && !this.multiplayer ? options.tour : null)
+      : null;
     this.owner = defaultOwner();
+    this.outing = mode === 'free' && !this.classic ? beginOuting(this) : null;
+    this.jobs = this.outing ? outingList[mapId] : taskList;
     this.person = new HumanPose().solve(this.owner, bed, 0, this.player);
     if (mode === 'free') {
       this.cats.slice(1).forEach((c, i) => {
@@ -312,9 +339,9 @@ export class Game {
     }
     this.origins = breakables;
     this.props = breakables.map((p) => ({ ...p }));
-    this.robots = vacuums(0);
+    this.robots = this.field ? [] : vacuums(0);
     this.dynamics = new Dynamics(this);
-    this.fish = treats(mode);
+    this.fish = this.field ? [] : treats(mode);
     this.rolling = [];
     this.frenzy = 0;
     this.loud = false;
@@ -332,7 +359,7 @@ export class Game {
     this.inspectTime = 0;
     this.inspectLimit = 5.6;
     this.verdictTime = 0;
-    this.tasks = { smash: 0, wake: 0, hide: 0, keys: 0 };
+    this.tasks = Object.fromEntries(this.jobs.map((j) => [j.key, 0]));
     this.allDone = false;
     this.cameraYaw = 0;
     this.pitch = 0;
@@ -349,6 +376,10 @@ export class Game {
   }
   event(type, data = {}) {
     this.onEvent({ type, ...data });
+    if (!this.outing) return;
+    if (type === 'clap' && (data.p.human || this.cats[data.other]?.human)) this.objective('clap');
+    if (type === 'answer' && this.cats[data.source]?.human) this.objective('chorus');
+    if (type === 'damage' && this.cats[data.attacker]?.human) this.objective('swat');
   }
   tap(action) {
     if (this.paused) return;
@@ -366,13 +397,13 @@ export class Game {
   }
   objective(key, n = 1) {
     if (this.mode !== 'free' || this.allDone) return;
-    const t = taskList.find((t) => t.key === key);
+    const t = this.jobs.find((t) => t.key === key);
     if (!t || this.tasks[key] >= t.total) return;
     this.tasks[key] = Math.min(t.total, this.tasks[key] + n);
     if (this.tasks[key] === t.total) {
       this.event('task', { task: t });
       this.score += 200;
-      this.allDone = taskList.every((t) => this.tasks[t.key] >= t.total);
+      this.allDone = this.jobs.every((t) => this.tasks[t.key] >= t.total);
       if (this.allDone) this.event('all');
     }
   }
@@ -395,7 +426,7 @@ export class Game {
   }
   wake(force = false, source = this.player) {
     const o = this.owner;
-    if (o.mode !== 'asleep') return;
+    if (this.noOwner || o.mode !== 'asleep') return;
     if (!force && this.noise < 99.9) return;
     o.target = source.i;
     o.mode = 'rise';
@@ -407,6 +438,8 @@ export class Game {
     this.noise = 100;
   }
   jump(c, auto = false) {
+    if (!auto) c.lastJump = this.time;
+    if (!auto && c.skills?.includes('stomp')) c.slamReady = true;
     c.ground = false;
     c.vy = auto ? jumpSpeed * 0.965 : jumpSpeed;
     c.jumpQueue = 0;
@@ -429,6 +462,7 @@ export class Game {
       b.scored = true;
       c.card.broken++;
       this.objective('smash');
+      if (b.kind === 'cup' || b.kind === 'teapot') this.objective('cup');
       this.award(byPaw ? 85 : 60, propNames[b.kind], b, true, c);
       this.addNoise(b.kind === 'vase' || b.kind === 'plates' ? 21 : 12, c);
       c.stamina = Math.min(100, c.stamina + 6);
@@ -436,9 +470,19 @@ export class Game {
     }
   }
   swipe(c, counter = false) {
+    c.lastSwipe = this.time;
     c.swipe = swipeDuration;
     c.counter = counter;
     c.aim = aimPaw(this, c);
+    if (counter && c.act.offer && c.aim) {
+      c.aim.leg = 0;
+      c.aim.side = -1;
+    }
+    // Cross, reverse, cross. Choose the paw before sampling its path.
+    if (c.flurry && c.aim) {
+      c.aim.leg = c.flurry % 2;
+      c.aim.side = c.aim.leg ? 1 : -1;
+    }
     c.struck = false;
     c.pad = pawAt(c, c.aim?.leg ?? 0);
     if (c.aim?.step && c.ground) {
@@ -480,20 +524,23 @@ export class Game {
       this.tvOwner = c.i;
       this.event('tv', { on: this.tv });
       if (this.tv) {
+        this.objective('tv');
         this.addNoise(37, c);
         this.award(135, mapId === 3 ? '打开投影' : '打开电视', c, true, c);
       }
     }
     this.tease(target, 0.231, c);
   }
-  meow(c) {
-    c.speak = 0.87;
-    this.addNoise(14, c);
-    const n = callCompanions(this, c);
-    this.event('meow', { skin: c.id, p: c, challenge: n > 0 });
-    this.tease(c, 3.26, c);
+  meow(c, key = 'wu', repeat = false) {
+    this.addNoise(repeat ? 6 : 14, c);
+    shout(this, c, repeat);
+    if (this.outing && !repeat) requestPlay(this, c);
+    const n = this.field ? 0 : callCompanions(this, c);
+    speak(this, c, key, 'meow', { challenge: n > 0 }, 1, true);
+    if (this.classic && (!repeat || this.owner.caughtCD <= 0)) this.tease(c, 3.26, c);
   }
   tease(c, r, source = this.player) {
+    if (this.noOwner) return;
     const o = this.owner;
     if (o.caughtCD > 0) return;
     const nearBody =
@@ -529,10 +576,13 @@ export class Game {
       this.event('tease');
     }
   }
-  action(c) {
+  action(c, input) {
     const buttons = c === this.player ? this.pressed : c.buttons;
-    if (buttons.paw && c.swipe <= 0) this.swipe(c);
-    if (buttons.meow && c.speak <= 0) this.meow(c);
+    if ((buttons.paw || input.pawHeld) && c.swipe <= 0) {
+      c.powered = +(c.fury >= 100);
+      this.swipe(c);
+    }
+    calls(this, c, buttons, input);
     if (c.jumpQueue > 0 && c.ground && c.jumpCooldown <= 0 && c.stun <= 0.07) this.jump(c);
   }
   advance(dt, c) {
@@ -540,12 +590,14 @@ export class Game {
     c.elapsed += dt;
   }
   stamina(dt, c, requested) {
+    const wasBoosting = c.boosting;
     c.boosting = requested && c.stun <= 0 && c.stamina > 0 && c.boostLock <= 0 && c.nap < 0.6;
+    if (c.boosting && !wasBoosting) c.lastBoost = this.time;
     if (c.boosting) {
       c.stamina = clamp(c.stamina - dt * sprintCost, 0, 100);
       if (c.stamina === 0) c.boostLock = 1.32;
       this.addNoise(dt * 5.3, c);
-    } else c.stamina = Math.min(100, c.stamina + dt * (c.boostLock > 0 ? 13 : 16.9));
+    } else if (!c.tired) c.stamina = Math.min(100, c.stamina + dt * (c.boostLock > 0 ? 13 : 16.9));
   }
   predict(c, range = 2.24) {
     for (let ahead = 0.065; ahead < range; ahead += 0.108) {
@@ -607,7 +659,7 @@ export class Game {
     let desired;
     if (user) {
       this.stamina(dt, c, input.boost && !input.brake);
-      this.action(c);
+      this.action(c, input);
       c.side = damp(c.side, (input.x || 0) * (c.boosting ? 3.36 : 2.87), c.ground ? 15 : 9, dt);
       desired = input.brake ? 0.89 : c.boosting ? 3.98 : 2.56;
       if (this.frenzy > 0 && !input.brake) desired += 0.58;
@@ -735,7 +787,8 @@ export class Game {
     const sleeping = input.nap && c.ground && !(c === this.player ? this.pressed : c.buttons).jump;
     c.nap = damp(c.nap, sleeping ? 1 : 0, sleeping ? 8 : 12, dt);
     c.napTime = sleeping ? c.napTime + dt : 0;
-    if (!sleeping) this.action(c);
+    if (!sleeping) this.action(c, input);
+    else c.heldCall = '';
     this.stamina(dt, c, input.boost && l > 0 && !sleeping);
     let targetSpeed = sleeping ? 0 : (c.boosting ? 4.32 : 2.31) * Math.min(1, l) * (c.slow > 0 ? 0.34 : 1);
     if (c.daze > 0) targetSpeed *= 0.33;
@@ -803,11 +856,11 @@ export class Game {
         c.afterJump = 0;
       }
     } else flightPose(c, dt, gravity);
-    if (user) {
+    if (user && !this.field && !c.out) {
       const landedBed = c.ground && base >= bed.h - 0.012 && onBed;
       if (landedBed && !c.wasBed) {
         this.addNoise(26, c);
-        if (this.owner.mode === 'asleep') {
+        if (!this.noOwner && this.owner.mode === 'asleep') {
           this.wake(true, c);
           this.award(125, '踩醒' + resident(), c, true, c);
         } else this.event('bed');
@@ -846,6 +899,7 @@ export class Game {
         if (!f.taken && Math.abs(c.y + 0.201 - f.y) < 0.488 && dist(c, f) < 0.325) {
           f.taken = true;
           c.card.fishCount++;
+          this.objective('fish');
           this.event('fish', { p: f });
           this.award(18, '', f, false, c);
           c.stamina = clamp(c.stamina + 8, 0, 100);
@@ -1093,11 +1147,12 @@ export class Game {
   }
   finish() {
     this.frenzy = 0;
-    this.phase = 'inspect';
+    this.phase = this.classic ? 'inspect' : 'result';
     for (const p of this.runners) p.boosting = false;
     this.inspectTime = 0;
     this.hint = null;
     this.event('finish', { rank: this.rank });
+    if (!this.classic) this.event('result', { stats: this.summary() });
   }
   coast(cat, dt) {
     // Keep moving beyond the line with a real landing if the cat jumped.
@@ -1238,7 +1293,7 @@ export class Game {
       if (!win) o.surprise = sin(clamp(this.verdictTime / 1.34) * PI);
       if (!win && this.verdictTime >= 1.288 && this.verdictTime - dt < 1.288) {
         const cat = this.runners.find((cat) => !cat.card.sleepWin);
-        this.event('meow', { skin: cat.id, p: cat });
+        speak(this, cat, 'cat1', 'meow', {}, 1, true);
       }
       if (this.verdictTime > 2.352) {
         this.phase = 'result';
@@ -1297,34 +1352,47 @@ export class Game {
       cat.beforeX = cat.x;
       cat.beforeZ = cat.z;
       cat.beforeY = cat.y;
+      if (this.field && cat.swipe > 0) {
+        if (cat.flurry) cat.swipe = Math.max(0.00001, cat.swipe - dt * 0.9);
+        if (cat.swipe <= dt) recoverSwing(cat);
+      }
       this.advance(dt, cat);
+      temperament(this, cat, dt);
       if (cat.finish > 0) {
         this.coast(cat, dt);
         continue;
       }
       socialTick(this, cat, dt);
+      bristle(cat);
       const drive = cat === c ? input : others[cat.i] || {};
       if (cat.human && cat !== c) {
         cat.buttons = drive;
         if (drive.jump) cat.jumpQueue = 0.19;
       }
-      if (!race && cat.human) this.freeMove(dt, cat, drive);
+      if (cat.out) restFighter(this, cat, dt);
+      else if (this.field?.ending) cat.speed = cat.travel = 0;
+      else if (this.field) fightMove(this, cat, drive, dt);
+      else if (!race && cat.human) this.freeMove(dt, cat, drive);
       else if (race || !visit(this, cat, dt)) this.raceMove(dt, cat, drive);
       this.physics(dt, cat);
       recoil(cat, dt);
     }
     // Evaluate every sweep against the same instant, after all actors
     // have moved. The input order does not decide who can return a slap.
-    if (!race) resolvePaws(this);
-    for (const cat of this.cats) if (!cat.finish && cat.swipe > 0) this.strike(cat);
+    if (!race && !this.field?.ending) resolvePaws(this);
+    for (const cat of this.cats) if (!this.field?.ending && !cat.finish && cat.swipe > 0) this.strike(cat);
     this.wasKeys = this.runners.some((q) => q.wasKeys);
-    this.tickOwner(dt);
-    this.solvePerson(dt);
-    if (!race) {
-      this.tryCatch();
+    if (!this.noOwner) {
+      if (this.outing) interact(this, dt);
+      else this.tickOwner(dt);
+      this.solvePerson(dt);
+    }
+    if (!race && !this.field) {
+      if (this.classic) this.tryCatch();
       for (const user of this.runners) watchNearby(this, dt, user);
     }
     resolveActors(this, dt);
+    for (const cat of this.cats) voicePose(cat);
     this.footfalls();
     if (race && !this.loud && this.noise >= 99.82) {
       this.loud = true;
@@ -1337,6 +1405,7 @@ export class Game {
       this.event('room', { name: current });
     }
     if (race) updateOrder(this);
+    if (this.field) roundTick(this, dt);
     this.pressed = {};
   }
 }

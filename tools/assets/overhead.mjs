@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import { bundle, root } from '../build.mjs';
 import { coats } from '../../src/coats.js';
 import { maps } from '../../src/level.js';
-import { cats, expressions, person, reaching, items, kinds, itemSpan } from '../../src/tiles.js';
+import { cats, bristles, expressions, person, reaching, items, kinds, itemSpan } from '../../src/tiles.js';
 const html = await bundle(true);
 const save = async (name, data) => {
   await writeFile(path.join(root, 'src/assets', name + '.webp'), data);
@@ -107,6 +107,7 @@ try {
           window.dev.run(0.02);
           const { view, g } = window.dev;
           g.visibility.all();
+          view.home.startLine.visible = false;
           for (const m of view.home.vacuumModels) m.visible = false;
           view.home.root.traverse((q) => {
             if (q.isSprite) q.visible = false;
@@ -314,6 +315,53 @@ try {
       .webp({ quality: 86, alphaQuality: 82, effort: 5 })
       .toBuffer();
     await save('overhead', atlas);
+    cells.length = 0;
+    for (let i = 0; i < coats.length; i++) {
+      const poses = [
+        ...Array.from({ length: 8 }, (_, j) => ({
+          time: 0.17 + j * 0.04,
+          phase: j / 8,
+          run: 0.9,
+          gallop: 0.76,
+          speed: 2.78,
+        })),
+        { time: 0.125 },
+        ...[-1, 1].map((s) => ({
+          swipe: 0.362,
+          aim: { leg: s === 1 ? 1 : 0, side: s, x: s * 0.196, y: 0.25, z: -0.338 },
+        })),
+        { jump: 1, run: 0.86, rise: 0.32 },
+        { stumble: 0.72 },
+        { time: 0.41, speak: 1, look: 0.31, up: 0.184 },
+        ...Array.from({ length: 4 }, (_, i) => ({
+          sprawl: i === 0 ? 0.59 : 1,
+          sleep: 1,
+          time: 0.19 + i * 0.122,
+        })),
+      ];
+      for (const [j, pose] of poses.entries())
+        await tile(bristles, i * bristles.cols + j, 'cat', {
+          ...pose,
+          skin: i,
+          fluff: j < 14 ? 1 : 0,
+          action: { pin: 0.94, arch: j < 8 ? 0.48 : 0.94 },
+        });
+    }
+    assert.equal(cells.length, bristles.cols * coats.length);
+    await save(
+      'bristles',
+      await sharp({
+        create: {
+          width: bristles.w * bristles.cols,
+          height: coats.length * bristles.h,
+          channels: 4,
+          background: { r: 0, g: 0, b: 0, alpha: 0 },
+        },
+      })
+        .composite(cells)
+        .webp({ quality: 86, alphaQuality: 82, effort: 5 })
+        .toBuffer()
+    );
   }
   assert.deepEqual(errors, []);
 } finally {

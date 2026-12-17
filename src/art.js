@@ -13,6 +13,7 @@ const portraits = [portrait0, portrait1, portrait2, portrait3, portrait4, portra
 const places = [map0, map1, map2, map3];
 export const photo = (i) => `<img draggable="false" class="photo" src="${places[i]}" alt="">`;
 const paths = {
+  shield: '<path fill="currentColor" stroke="none" d="M12 1 21 4V11Q21 18 12 23 3 18 3 11V4Z"/>',
   group:
     '<circle cx="9.1" cy="8" r="3.32"/><path d="M2.5 19.8v-1.6A4.2 4.2 0 0 1 6.7 14h4.8a4.2 4.2 0 0 1 4.2 4.2v1.6M15.8 4.95a3.28 3.28 0 0 1 0 6.11M17.66 14.1a4.18 4.18 0 0 1 3.84 4.17v1.53"/>',
   wifi: '<path d="M2 8.5a16.1 16.1 0 0 1 20 0M5.4 12a10.5 10.5 0 0 1 13.2 0M9.1 15.4a5.1 5.1 0 0 1 5.8 0"/><circle cx="12" cy="19" r=".9" fill="currentColor"/>',

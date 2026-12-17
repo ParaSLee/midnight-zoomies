@@ -4,13 +4,14 @@ import { Game } from '../src/game.js';
 import { coats, lineup } from '../src/coats.js';
 import { aimPaw, padHit, openPath, swept, profile } from '../src/impact.js';
 import { resolveActors, barrier, slideCat } from '../src/contacts.js';
-import { callCompanions, greet } from '../src/social.js';
+import { callCompanions, greet, offering } from '../src/social.js';
+import { pawAt } from '../src/gait.js';
 import { track, solids } from '../src/level.js';
 
 const dt = 1 / 90;
 function setup(skin = 0, map = 0, mode = 'free') {
   const events = [];
-  const g = new Game((e) => events.push(e));
+  const g = new Game((e) => events.push(e), { classic: true });
   g.reset(mode, skin, 1, 1, map);
   function run(seconds, input = {}) {
     for (let n = Math.round(seconds / dt); n > 0; n--) g.step(dt, input);
@@ -221,6 +222,29 @@ test('A cat that raises a paw during its answer can high-five once, on every map
       assert.equal(log('clap').length, 1);
       assert.equal(g.tasks.smash, 0);
     }
+});
+
+test('A raised paw stays reachable after a delayed touch during an outing, even while catching a laser', () => {
+  for (const map of [0, 1, 2, 3]) {
+    const events = [];
+    const g = new Game((e) => events.push(e.type));
+    g.reset('free', 5, 1, 1, map);
+    const q = g.cats[2];
+    g.tap('meow');
+    for (let i = 0; i < 90 && !offering(q); i++) g.step(dt);
+    assert.equal(offering(q), true);
+    assert.ok(pawAt(q, 0).y - q.y > 0.18);
+    // Wait almost a second before reacting, just as the visible cue fades.
+    for (let i = 0; i < 88; i++) g.step(dt);
+    assert.equal(offering(q), false);
+    assert.equal(offering(q, true), true);
+    g.tap('paw');
+    for (let i = 0; i < 26; i++) g.step(dt);
+    assert.equal(events.filter((s) => s === 'clap').length, 1);
+    assert.equal(events.includes('slap'), false);
+    assert.equal(q.hp, 100);
+    if (map === 1) assert.equal(g.tasks.clap, 1);
+  }
 });
 
 test('Snouts separate when two resting cats meet. Corrections do not create a new running stride', () => {
