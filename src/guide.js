@@ -72,10 +72,3 @@ export function activityTip(g, touch) {
   if (g.map === 1) return a.rival >= 0 ? '有猫来抢！跑到光圈里' : '跑到光圈里，跳起接鱼';
   return a.rival >= 0 ? '和同伴抢红点！' : '踩中红点，或靠近后' + paw;
 }
-
-export function ownerLine(g) {
-  const a = g.outing;
-  if (a.success) return ['这也抓得到？', '慢点吃！', '再来一个！', '满分！'][g.map];
-  if (!a.active) return ['看这边！', '饿不饿？', '来玩球！', '集合！'][g.map];
-  return ['抓住它！', '接好啦！', a.active === 2 ? '我接！' : '接球！', cues[a.cue] + '！'][g.map];
-}

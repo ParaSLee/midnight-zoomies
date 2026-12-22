@@ -1,15 +1,23 @@
+import {
+  POUNCE,
+  REACH,
+  BOX,
+  moveFields,
+  prepareMoves,
+  interruptMove,
+  tryMove,
+  driveMove,
+  moveThreat,
+  resolveMoves,
+} from './moves.js';
 import { clamp, damp, dampAngle, sin, cos, TAU, dist, angleDiff, step } from './math.js';
 import { push, openPath } from './impact.js';
 import { swipeDuration } from './gait.js';
 import { skillById } from './tour.js';
 import { speak, calls } from './voices.js';
 
-export const arenaList = [
-  { name: '霓虹追光', x: -0.78, z: -7.89, radius: 1.88, rule: '踩中红点，怒气 +38' },
-  { name: '花见争席', x: -0.4, z: -9.1, radius: 2.12, rule: '独占花圈，持续回血' },
-  { name: '扫地机暴走', x: 10.5, z: -0.4, radius: 2.27, rule: '跳上扫地机，蓄力反击' },
-  { name: '下课躲避球', x: -2.2, z: -15.7, radius: 2.27, rule: '挥爪反弹球，命中算你的' },
-];
+import { arenaList } from './places.js';
+export { arenaList } from './places.js';
 export const roundSeconds = 75;
 export const goal = 3;
 export const brawlModes = ['battle', 'duel'];
@@ -18,7 +26,9 @@ export const fighterFields =
   'hp fury puff fluff kos dealt defeats attackCD dodging evadeCD windup stunTime out comboHits chainCD powered lastHit shielded recentPaw hazardCD strikeLock riposte flurry clash'.split(
     ' '
   );
+fighterFields.push(...moveFields);
 const timers = [
+  'moveCD',
   'attackCD',
   'evadeCD',
   'dodging',
@@ -46,12 +56,12 @@ const timers = [
 ];
 export function prepareFighter(c) {
   for (const key of [...fighterFields, ...timers]) c[key] = 0;
+  prepareMoves(c);
   c.hp = 100;
   c.target = c.grudge = c.counterTarget = -1;
   c.repetition = 0;
   c.botTalk = 1.1 + c.i * 1.29;
   c.botStep = 0.24 * c.i;
-  c.replyIndex = 0;
   c.startDelay = c.human ? 0 : 0.68 + c.i * 0.22;
 }
 
@@ -119,7 +129,6 @@ export function temperament(game, c, dt) {
     c.attackCD = 0.29;
     c.pushX = c.pushZ = c.speed = 0;
     if (game.field) respawn(game, c);
-    speak(game, c, 'again');
   }
 }
 export function bristle(c) {
@@ -169,6 +178,7 @@ export function enoughRoom(g, a, b) {
 export function shout(game, c, repeat) {
   if (c.callBuff > 0) return;
   const battle = !!game.field;
+  if (!battle && c.standoff < 0.32 && !c.lastHit && !c.recentPaw && !c.grudgeTime) return;
   c.callBuff = repeat ? 0.64 : 0.56;
   let count = 0;
   for (const q of game.cats) {
@@ -178,7 +188,6 @@ export function shout(game, c, repeat) {
     if (battle && !q.human) {
       q.grudge = c.i;
       q.grudgeTime = 1.86;
-      if (q.botTalk > 1.2) q.botTalk = 0.52 + 0.218 * q.i;
     }
   }
   tense(c, repeat ? 27 : 52, count ? (repeat ? 8 : 13) : 4);
@@ -186,11 +195,11 @@ export function shout(game, c, repeat) {
     c.volley = 0;
     shock(game, c, 'echo', 1.6, 18);
   }
-  if (battle && count) game.event('chorus', { p: c, count });
 }
 
-function scoreHit(g, c, q, power, dmg, kind = 'paw') {
+function scoreHit(g, c, q, power, dmg, kind = 'paw', beat = 0) {
   const fight = !!g.field;
+  if (kind !== 'kick' && q.move) interruptMove(g, q);
   const armored = q.puff >= 80;
   if (armored) {
     q.shielded = 0.36;
@@ -230,7 +239,7 @@ function scoreHit(g, c, q, power, dmg, kind = 'paw') {
     power,
     armored,
     kind,
-    count: kind === 'paw' && c?.flurry ? 4 - c.flurry : 0,
+    count: kind === 'paw' && c?.flurry ? 4 - c.flurry : beat,
   });
   if (!q.hp) {
     if (c) c.kos++;
@@ -240,14 +249,14 @@ function scoreHit(g, c, q, power, dmg, kind = 'paw') {
     q.speed = q.swipe = q.windup = q.bufferPaw = q.dodging = q.jumpQueue = q.listen = 0;
     q.slamReady = false;
     q.flurry = q.riposte = q.strikeLock = q.chase = q.act.stamp = 0;
-    q.heldCall = '';
+    q.heldCall = false;
     q.boosting = false;
     q.response = q.aim = null;
     q.fury = 0;
     q.struck = true;
     g.event('knockout', { p: q, attacker: c?.i ?? -1 });
     if (fight && c?.kos >= g.field.goal) g.field.ending = 0.69;
-    speak(g, q, 'surrender', 'voice', {}, 1, !q.commandLock);
+    speak(g, q, 'snarl');
   }
 }
 
@@ -400,9 +409,11 @@ export function threatening(c, q, limit = 0.22) {
   return (
     q !== c &&
     !q.out &&
-    dist(c, q) < 0.941 &&
+    dist(c, q) < (q.move === POUNCE ? 1.63 : 0.941) &&
     Math.abs(angleDiff(q.angle, Math.atan2(q.x - c.x, q.z - c.z))) < 0.862 &&
-    ((q.windup > 0 && q.windup < limit) || (q.swipe > 0.263 && !q.struck))
+    ((moveThreat(q) > 0 && moveThreat(q) < limit) ||
+      (q.windup > 0 && q.windup < limit) ||
+      (q.swipe > 0.263 && !q.struck))
   );
 }
 function evade(g, c, x, z) {
@@ -434,7 +445,6 @@ function evade(g, c, x, z) {
     c.riposte = counter ? 0.927 : 0;
     c.counterTarget = attacker.i;
     if (!c.human && counter) c.bufferPaw = 0.66;
-    speak(g, c, 'boast');
   }
   g.event('sidestep', { p: c, power: perfect });
 }
@@ -454,33 +464,13 @@ function bot(g, c, q, dt) {
     style = styles[c.id];
   if (!q || c.startDelay || c.flurry || c.chase || c.dodging) return {};
   const gap = dist(c, q);
-  if (!c.botTalk && !c.speak && gap < 3.2) {
-    const goad = g.cats.find((b) => b.human && b.heldCall && !b.out);
-    const taunts = [
-      'wu',
-      'nei',
-      'twice',
-      'roar',
-      'cat46',
-      'triple',
-      'where',
-      'cat49',
-      'custom',
-      'cat24',
-      'rare',
-      'cat40',
-    ];
-    const key = goad
-      ? goad.heldCall === 'chatter'
-        ? 'nei'
-        : ['wu', 'twice', 'triple'][c.replyIndex % 3]
-      : taunts[(c.id * 3 + c.replyIndex * 5) % taunts.length];
-    c.replyIndex++;
-    if (!g.cats.some((b) => b !== c && b.speak > 0.14 && !b.human)) {
-      speak(g, c, key, 'answer');
+  if (!c.botTalk && gap < 1.75 && !g.cats.some((b) => b.speak || b.heldCall)) {
+    // An opponent voices its own state; it never echoes a player's input.
+    const group = c.hp < 30 || q.windup ? 'hiss' : c.puff > 60 ? 'growl' : 'yowl';
+    if (speak(g, c, group)) {
       shout(g, c, false);
-      c.botTalk = g.random(goad ? 1.37 : 3.14, goad ? 2.44 : 5.71);
-    } else c.botTalk = 0.16 + c.i * 0.1;
+      c.botTalk = g.random(4.5, 7.2);
+    }
   }
   const sign = sin(g.elapsed * 0.81 + c.id * 4.253) > 0 ? 1 : -1;
   const toward = Math.atan2(c.x - q.x, c.z - q.z);
@@ -495,7 +485,9 @@ function bot(g, c, q, dt) {
   const dx = field.px - c.x,
     dz = field.pz - c.z;
   const dodge = g.map >= 2 && Math.hypot(dx, dz) < 0.69 && field.delay === 0;
-  const threatened = q.swipe > swipeDuration - 0.072 && gap < 0.852 && c.guard < 0.141;
+  const threatened =
+    (q.swipe > swipeDuration - 0.072 && gap < 0.852 && c.guard < 0.141) ||
+    (q.move && threatening(c, q, 0.154));
   if ((dodge || threatened) && !c.evadeCD && !c.botStep && c.ground) {
     c.botStep = g.random(0.93, 1.41);
     const expected = q.chainSwing || q.comboHits >= 2 || q.repetition >= 3;
@@ -509,6 +501,28 @@ function bot(g, c, q, dt) {
     }
   }
   if (
+    !c.moveCD &&
+    !c.attackCD &&
+    !c.dodging &&
+    !c.stunTime &&
+    !c.swipe &&
+    !c.bufferPaw &&
+    c.ground &&
+    c.stamina > 37 &&
+    gap > 1.16 &&
+    gap < 2.04 &&
+    !q.guard &&
+    g.level > 0 &&
+    !c.botStep
+  ) {
+    c.botStep = 0.83;
+    if (g.random() < (g.level === 1 ? 0.23 : 0.43)) {
+      c.windup = 0.163;
+      c.plan = POUNCE;
+      return {};
+    }
+  }
+  if (
     c.stamina >= 12 &&
     !c.attackCD &&
     !c.bufferPaw &&
@@ -518,6 +532,9 @@ function bot(g, c, q, dt) {
     gap < 0.854 &&
     q.guard < 0.213
   ) {
+    c.plan = 0;
+    if (!c.moveCD && c.stamina >= 28 && c.fury < 100 && g.random() < [0.18, 0.48, 0.68][g.level])
+      c.plan = g.random() < (c.id % 2 ? 0.34 : 0.58) ? BOX : REACH;
     c.windup = [0.384, 0.23, 0.132][g.level] * style.wind + g.random(0, 0.071);
     return {};
   }
@@ -537,10 +554,11 @@ function bot(g, c, q, dt) {
 }
 
 export function fightMove(g, c, input, dt) {
-  const q = opponent(g, c);
+  const q = c.move ? g.cats[c.partner] : opponent(g, c);
   const buttons = c === g.player ? g.pressed : c.buttons;
   if (c.human) {
     calls(g, c, buttons, input);
+    c.holdTime = input.pawHeld ? c.holdTime + dt : 0;
     if (buttons.paw || (input.pawHeld && q)) c.bufferPaw = 0.187;
   }
   if (c.strikeLock > 0) {
@@ -549,6 +567,7 @@ export function fightMove(g, c, input, dt) {
     if (c.swipe > 0) c.swipe = Math.min(swipeDuration, c.swipe + dt * (c.flurry ? 1.9 : 1));
     return;
   }
+  if (c.move && driveMove(g, c, buttons, dt)) return;
   const drive = c.human ? input : bot(g, c, q, dt);
   const yaw = drive.yaw ?? (c === g.player ? g.cameraYaw : 0);
   const x = (drive.x || 0) * cos(yaw) - (drive.z || 0) * sin(yaw);
@@ -571,13 +590,14 @@ export function fightMove(g, c, input, dt) {
     c.bufferPaw > 0 && (c.stamina >= 12 || c.flurry) && !c.attackCD && !c.swipe && !c.dodging && !c.stunTime;
   const gap = q ? dist(c, q) : Infinity;
   const face = q ? Math.atan2(c.x - q.x, c.z - q.z) : c.angle;
-  const lock = q && ((c.swipe && c.aim) || c.windup || (attacking && gap < (c.flurry ? 1.89 : 1.485)));
+  const lock = q && ((c.swipe && c.aim) || c.windup || (attacking && gap < (c.flurry ? 1.89 : 2.25)));
   const look = lock || moving < 0.06 ? face : Math.atan2(-x, -z);
   if (!c.dodging && !c.stunTime) {
     const turn = angleDiff(c.angle, look);
     c.lean = damp(c.lean, clamp(sin(turn) * 1.23, -1, 1), 12, dt);
     c.angle = dampAngle(c.angle, look, lock ? 32 : 18, dt);
   }
+  if (attacking && tryMove(g, c, q, x, z, drive)) return;
   const assist = attacking && gap < (c.flurry ? 1.89 : 1.485) && gap > 0.624 && (moving < 0.29 || c.flurry);
   g.stamina(dt, c, drive.boost && moving > 0.2 && !c.stunTime);
   const pace = (c.boosting ? 4.13 : 2.59) * Math.min(1, moving);
@@ -594,7 +614,7 @@ export function fightMove(g, c, input, dt) {
     (!lock || Math.abs(angleDiff(c.angle, face)) < 0.4) &&
     (!assist || gap < 0.733 || c.bufferPaw < 0.037)
   ) {
-    c.bufferPaw = 0;
+    c.plan = c.bufferPaw = 0;
     c.powered = +(!c.flurry && c.fury >= 100);
     if (c.human)
       c.repetition = input.pawHeld && !buttons.paw && g.time - c.lastSwipe < 0.89 ? c.repetition + 1 : 0;
@@ -606,7 +626,6 @@ export function fightMove(g, c, input, dt) {
       const reaching = c.repetition >= 3 && moving < 0.14;
       c.attackCD = c.powered ? 0.679 : reaching ? 0.638 : 0.538;
     }
-    if (c.powered) speak(g, c, 'whack');
   }
   // A counter can run out of targets mid-combo, e.g. after a knockout.
   if (c.flurry && !c.swipe && !c.bufferPaw) c.flurry = 0;
@@ -720,6 +739,30 @@ function rolling(g, a, dt) {
   }
 }
 
+export function clashPaws(game, a, b) {
+  // Two real pad contacts within the same wind-up block both attacks.
+  // There is no first-seat advantage, including over a LAN connection.
+  for (const [c, q] of [
+    [a, b],
+    [b, a],
+  ]) {
+    if (c.move) interruptMove(game, c);
+    c.struck = true;
+    c.guard = 0.29;
+    c.clash = 0.354;
+    c.strikeLock = 0.063;
+    c.flurry = c.comboHits = c.chainCD = 0;
+    c.attackCD = 0.41;
+    tense(c, 17, 19);
+    push(c, c.x - q.x, c.z - q.z, 2.1, 1.44);
+  }
+  game.event('clash', { p: a, other: b.i });
+  speak(game, a, 'hiss');
+}
+export function resolveTechniques(g, dt) {
+  resolveMoves(g, dt, scoreHit, clashPaws);
+}
+
 export function roundTick(g, dt) {
   const a = g.field;
   for (const c of g.cats) contain(a, c);
@@ -765,6 +808,7 @@ export function roundTick(g, dt) {
     } else rolling(g, a, dt);
   }
   if ((a.ending && (a.ending -= dt) <= 0) || g.elapsed >= a.limit) {
+    for (const c of g.cats) if (c.move) interruptMove(g, c);
     g.phase = 'result';
     const order = leaderboard(g);
     order.forEach((c, i) => {

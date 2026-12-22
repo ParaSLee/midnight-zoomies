@@ -270,17 +270,15 @@ test('A companion can knock over an object in free play without taking a player 
   assert.equal(g.score, 0);
 });
 
-test('The closest cat in view stops, turns to the player, answers once, then moves again', () => {
+test('The closest cat in view stops, turns to the player, listens silently, then moves again', () => {
   const { g, c, events } = setup();
   const friend = g.cats[1];
   place(c, -1.01, -4.84, 2.86);
   const start = friend.s;
   g.tap('meow');
   for (let i = 0; i < 95; i++) g.step(dt);
-  const answer = events.filter((e) => e.type === 'answer');
-  assert.equal(answer.length, 1);
-  assert.equal(answer[0].p, friend);
-  assert.ok(friend.speak > 0 && friend.listen > 0);
+  assert.equal(events.filter((e) => e.line !== undefined && e.p === friend).length, 0);
+  assert.ok(!friend.speak && friend.listen > 0 && friend.act.pin > 0.3);
   // Head and shoulders now turn together. Verify the world-space gaze,
   // including the full body turn and approach to the speaker.
   const aim = Math.atan2(friend.x - c.x, friend.z - c.z);

@@ -990,8 +990,7 @@ h1 {
 .toast.golden {
   color: #ffcf50;
 }
-.floatnum,
-#ownerBubble {
+.floatnum {
   position: absolute;
   left: 0;
   top: 0;
@@ -1008,10 +1007,6 @@ h1 {
   font-size: 0.62em;
   color: #fff7df;
   margin-right: 0.4em;
-}
-#ownerBubble {
-  font-size: 1.96em;
-  font-family: 'Avenir Next', sans-serif;
 }
 @keyframes pop {
   from {
@@ -1745,31 +1740,6 @@ kbd {
   }
 }
 
-#ownerBubble.speaking {
-  display: inline-block;
-  white-space: nowrap;
-  color: #292334;
-  text-shadow: none;
-  font-style: normal;
-  font:
-    900 1.02em system-ui,
-    sans-serif;
-  border: 2px solid #211b2d;
-  background: #fff3d3;
-  border-radius: 1.1em;
-  padding: 0.42em 0.93em;
-  box-shadow: 0 0.19em 0.3em #110f2236;
-}
-#ownerBubble.speaking:after {
-  content: '';
-  position: absolute;
-  bottom: -0.41em;
-  right: 21%;
-  transform: rotate(17deg);
-  border-left: 0.41em solid transparent;
-  border-right: 0.37em solid transparent;
-  border-top: 0.51em solid #fff3d3;
-}
 .meter.frenzy {
   animation: pulse 0.36s alternate infinite;
 }
@@ -2633,43 +2603,6 @@ kbd {
   }
   body:not(.lite) .otherBtns button {
     min-height: 36px;
-  }
-}
-
-.catLine {
-  position: absolute;
-  left: 0;
-  top: 0;
-  font:
-    900 clamp(12px, min(1.97vh, 3.26vw), 19px) / 1.21 'PingFang SC',
-    'Microsoft YaHei',
-    system-ui,
-    sans-serif;
-  color: #181622;
-  padding: 0.42em 0.83em;
-  background: var(--paper, #fff7e4);
-  border-radius: 1.15em 1.15em 1.15em 0.3em;
-  box-shadow:
-    0 0.17em var(--coat),
-    0 0 0 0.12em #171621,
-    0 0.34em 0.81em #12121b6b;
-  transform-origin: center bottom;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.catLine.gold {
-  --paper: #ffda79;
-}
-.catLine.snap {
-  color: #fff3c2;
-  --paper: #36202c;
-  font-style: italic;
-  letter-spacing: 0.03em;
-}
-@media (max-height: 468px) {
-  .catLine {
-    font-size: 11px;
-    padding: 0.33em 0.68em;
   }
 }
 

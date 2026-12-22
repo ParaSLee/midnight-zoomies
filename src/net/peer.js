@@ -1,161 +1,249 @@
-import { deflateSync, inflateSync, strToU8, strFromU8 } from 'three/examples/jsm/libs/fflate.module.js';
-
-// A static Pages site has no signalling server. Exchange a short-lived
-// invitation and reply, both containing only a WebRTC data-channel SDP.
-// Only local candidates are gathered. No media track, public relay or STUN.
-const codePattern = /(?:^|#)(MZ3[QA][1-3]\.[a-zA-Z0-9_-]{40,3584})$/;
-export function readCode(text, kind = 'Q') {
-  const v = String(text || '').trim();
-  if (v.length > 4496) throw new Error('联机码太长，请重新复制');
-  const code = codePattern.exec(v)?.[1];
-  if (!code || code[3] !== kind)
-    throw new Error(kind === 'Q' ? '请粘贴房主发来的邀请链接' : '请粘贴朋友生成的回执码');
-  const id = Number(code[4]);
-  let sdp;
-  try {
-    const binary = atob(code.slice(6).replaceAll('-', '+').replaceAll('_', '/'));
-    const data = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    sdp = strFromU8(inflateSync(data, { out: new Uint8Array(16384) }));
-  } catch {}
-  if (
-    !sdp ||
-    sdp.length >= 16384 ||
-    !sdp.startsWith('v=0') ||
-    !sdp.includes('webrtc-datachannel') ||
-    !sdp.includes('a=fingerprint:') ||
-    /(?:^|\n)m=(?!application)/i.test(sdp)
-  )
-    throw new Error('联机码已损坏，请复制完整内容');
-  return { id, description: { type: kind === 'Q' ? 'offer' : 'answer', sdp } };
+// On a static host, the broker exchanges WebRTC descriptions. Only the host
+// assigns seats. Game packets travel directly, never via TURN or the broker.
+const prefix = 'midnight-zoomies-v5-';
+const label = 'mz5',
+  reverseRequest = 'mz5-invite',
+  reverseLink = 'mz5-host';
+const options = (label) => ({ label, reliable: true, serialization: 'raw' });
+const timeout = '直连超时，请确认在同一 Wi-Fi，或用电脑开房';
+const offline = '连不上房间服务。请检查网络，或在同一 Wi-Fi 下用电脑开房';
+const denied = {
+  full: '房间已满，最多可同时加入四只猫',
+  locked: '这局已开始，请等房主回到大厅',
+};
+export function roomCode(text) {
+  const value = String(text || '').trim();
+  if (value.length > 1024) return '';
+  if (/^\d{6}$/.test(value)) return value;
+  if (!/^(?:https?:\/\/|#room=)/i.test(value)) return '';
+  return value.match(/#room=(\d{6})$/)?.[1] || '';
 }
-export function writeCode(id, sdp, kind) {
-  const raw = String.fromCharCode(...deflateSync(strToU8(sdp), { level: 7 }));
-  const b64 = btoa(raw).replaceAll('/', '_').replaceAll('+', '-').replaceAll('=', '');
-  if (b64.length > 3584) throw new Error('网络接口过多，请尝试电脑开房');
-  return 'MZ3' + kind + id + '.' + b64;
-}
-
-async function gather(pc, desc) {
-  await pc.setLocalDescription(desc);
-  if (pc.iceGatheringState !== 'complete') {
-    await new Promise((ok) => {
-      const done = () => {
-        pc.removeEventListener('icegatheringstatechange', check);
-        clearTimeout(timer);
-        ok();
-      };
-      const check = () => {
-        if (pc.iceGatheringState === 'complete') done();
-      };
-      const timer = setTimeout(done, 3100);
-      pc.addEventListener('icegatheringstatechange', check);
-      check();
-    });
-  }
-  const sdp = pc.localDescription?.sdp;
-  if (!sdp?.includes('a=candidate:')) throw new Error('浏览器没有找到局域网地址，请换浏览器或用电脑开房');
-  return sdp;
+function randomDigits() {
+  return String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
 }
 export class DirectLink {
-  constructor(receive) {
+  constructor(receive, page = location) {
     this.receive = receive;
     this.lan = false;
-    this.id = 0;
     this.peers = new Map();
+    this.choice = 0;
+    this.bases = [
+      page.protocol === 'file:'
+        ? 'https://paraslee.github.io/midnight-zoomies/'
+        : new URL('.', page.href).href,
+    ];
+    this.retries = this.attempts = 0;
   }
-  connection(id) {
-    if (!window.RTCPeerConnection) throw new Error('这个浏览器不支持网页直连，请试试电脑开房');
-    const pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
-    const link = { pc, id, connected: false };
-    this.drop(id);
-    this.peers.set(id, link);
-    const active = () => this.peers.get(id) === link;
-    const failed = () => {
+  connect(code = '') {
+    this.host = !code;
+    this.code = code || randomDigits();
+    this.timer = setTimeout(() => this.fail(this.open ? timeout : offline), 18000);
+    if (!window.RTCPeerConnection) return this.fail('这个浏览器不支持网页直连，请用电脑开房');
+    import('peerjs').then(({ Peer }) => this.register(Peer)).catch(() => this.fail(offline));
+  }
+  register(Peer) {
+    if (this.closed) return;
+    const hostName = prefix + this.code;
+    const id = this.host ? hostName : prefix + 'cat-' + randomDigits() + randomDigits();
+    const peer = (this.peer = new Peer(id, {
+      secure: true,
+      debug: 0,
+      // Safari and Firefox may hide local addresses behind mDNS.
+      // A STUN candidate gives ICE another path without relaying the match.
+      config: { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }], bundlePolicy: 'max-bundle' },
+    }));
+    const active = () => !this.closed && this.peer === peer;
+    peer.on('open', () => {
       if (!active()) return;
-      this.drop(id);
-      if (!this.id) this.receive({ t: link.connected ? 'gone' : 'failed', id });
-      else
-        this.receive({ t: 'closed', why: '直连已断开，请让房主重新邀请。在同一 Wi-Fi 下也可用电脑开房。' });
-    };
-    pc.onconnectionstatechange = () => {
-      if (!active()) return;
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') failed();
-      else if (pc.connectionState === 'disconnected') {
-        clearTimeout(link.lost);
-        link.lost = setTimeout(() => {
-          if (pc.connectionState === 'disconnected') failed();
-        }, 10000);
-      } else if (pc.connectionState === 'connected') clearTimeout(link.lost);
-    };
-    const use = (dc) => {
-      if (dc.label !== 'zoomies-v3' || link.dc) {
-        dc.close();
+      clearTimeout(this.reconnect);
+      if (this.open) {
+        if (this.host) this.receive({ t: 'signalling', online: true });
         return;
       }
-      link.dc = dc;
-      dc.onopen = () => {
-        if (!active()) return;
-        link.connected = true;
-        clearTimeout(link.timer);
-        if (!this.id) this.receive({ t: 'joined', id });
-        else this.receive({ t: 'welcome', id: this.id, peers: [0, this.id] });
-      };
-      dc.onmessage = (e) => {
-        if (!active() || typeof e.data !== 'string' || e.data.length > (this.id ? 49152 : 768)) return;
-        let data;
+      this.open = true;
+      if (this.host) {
+        clearTimeout(this.timer);
+        this.id = 0;
+        this.receive({ t: 'welcome', id: 0, peers: [0] });
+      } else this.dial();
+    });
+    peer.on('connection', (channel) => {
+      if (!active() || channel.serialization !== 'raw') return channel.close();
+      if (!this.host) {
+        // Only an invited return offer from the selected host may replace
+        // a pending request. Never replace a player already in the lobby.
+        const pending = this.peers.get(0);
+        if (
+          channel.peer !== hostName ||
+          channel.label !== reverseLink ||
+          !pending ||
+          pending.joined ||
+          pending.channel.label !== reverseRequest
+        )
+          return channel.close();
+        this.drop(0);
+        return this.attach(channel, 0);
+      }
+      if (![label, reverseRequest].includes(channel.label) || !channel.peer.startsWith(prefix + 'cat-'))
+        return channel.close();
+      // A retry from the same broker-issued ID replaces its unfinished
+      // connection. Do not fill multiple seats with a single phone.
+      for (const old of this.peers.values()) {
+        if (old.channel.peer !== channel.peer) continue;
+        if (old.joined) return channel.close();
+        this.drop(old.id);
+      }
+      // In mixed-browser rooms, ICE can sometimes only nominate a path
+      // in one direction. The guest can ask us to initiate the next offer.
+      if (channel.label === reverseRequest) {
+        const request = channel;
+        setTimeout(() => request.close(), 3400);
         try {
-          data = JSON.parse(e.data);
+          channel = peer.connect(request.peer, options(reverseLink));
         } catch {
           return;
         }
-        this.receive({ t: 'msg', from: id, data });
-      };
-      dc.onclose = dc.onerror = failed;
-    };
-    if (this.id) pc.ondatachannel = (e) => use(e.channel);
-    else use(pc.createDataChannel('zoomies-v3', { ordered: true }));
-    link.timer = setTimeout(failed, 180000);
-    return link;
-  }
-  async invite(id) {
-    const { pc } = this.connection(id);
-    const offer = await gather(pc, await pc.createOffer());
-    const code = writeCode(id, offer, 'Q');
-    const url = new URL(location.href);
-    url.searchParams.delete('cat');
-    url.hash = code;
-    return location.protocol === 'file:' ? code : url.href;
-  }
-  async accept(text) {
-    const { id, description } = readCode(text);
-    this.id = id;
-    const { pc } = this.connection(0);
-    await pc.setRemoteDescription(description);
-    const sdp = await gather(pc, await pc.createAnswer());
-    return writeCode(id, sdp, 'A');
-  }
-  async reply(text) {
-    const { id, description } = readCode(text, 'A');
-    const link = this.peers.get(id);
-    if (!link || link.connected) throw new Error('回执与这次邀请不匹配，请生成新邀请');
-    await link.pc.setRemoteDescription(description);
-    clearTimeout(link.timer);
-    link.timer = setTimeout(() => {
-      if (!link.connected && this.peers.get(id) === link) {
-        this.drop(id);
-        this.receive({ t: 'failed', id });
+        if (!channel) return;
       }
-    }, 16600);
+      const slot = [1, 2, 3].find((i) => !this.peers.has(i));
+      if (this.locked || !slot) {
+        const timer = setTimeout(() => channel.close(), 6000);
+        channel.on('open', () => {
+          clearTimeout(timer);
+          channel.send(JSON.stringify({ refuse: this.locked ? 'locked' : 'full' }));
+          setTimeout(() => channel.close(), 800);
+        });
+        return;
+      }
+      this.attach(channel, slot);
+    });
+    peer.on('call', (call) => call.close());
+    peer.on('error', (e) => {
+      if (!active()) return;
+      if (e.type === 'unavailable-id' && !this.open && this.retries++ < 3) {
+        this.peer = null;
+        peer.destroy();
+        if (this.host) this.code = randomDigits();
+        this.register(Peer);
+        return;
+      }
+      if (!this.host && e.type === 'peer-unavailable')
+        return this.fail('找不到这个房间，请核对房间号或让房主重新开房');
+      if (!this.open) this.fail(offline);
+    });
+    // A signal-server outage should never interrupt an existing match.
+    peer.on('disconnected', () => {
+      if (!active() || !this.host || !this.open) return;
+      this.receive({ t: 'signalling', online: false });
+      const retry = () => {
+        if (!active() || !peer.disconnected || peer.destroyed) return;
+        try {
+          peer.reconnect();
+        } catch {}
+        this.reconnect = setTimeout(retry, 4500);
+      };
+      clearTimeout(this.reconnect);
+      this.reconnect = setTimeout(retry, 1700);
+    });
+  }
+  dial() {
+    if (this.closed) return;
+    this.attempts++;
+    try {
+      const channel = this.peer.connect(
+        prefix + this.code,
+        options(this.attempts === 2 ? reverseRequest : label)
+      );
+      if (channel) return this.attach(channel, 0);
+    } catch {}
+    this.fail(timeout);
+  }
+  attach(channel, id) {
+    const link = { channel, id, joined: false };
+    this.peers.set(id, link);
+    const active = () => !this.closed && this.peers.get(id) === link;
+    const lost = () => {
+      if (!active()) return;
+      this.drop(id);
+      // Retry only an unfinished ICE exchange, never an accepted seat.
+      if (!this.host && !link.joined && this.attempts < 3 && !this.peer.disconnected) {
+        this.retry = setTimeout(() => this.dial(), 210);
+        return;
+      }
+      if (!this.host) this.fail(link.joined ? '已离开房间，房主可能已下线' : timeout);
+      else if (link.joined) this.receive({ t: 'gone', id });
+    };
+    link.timer = setTimeout(lost, this.host ? 8300 : 4320);
+    channel.on('open', () => {
+      if (!active() || !this.host) return;
+      if (this.locked) {
+        channel.send(JSON.stringify({ refuse: 'locked' }));
+        return;
+      }
+      channel.send(JSON.stringify({ seat: id }));
+    });
+    channel.on('data', (raw) => {
+      if (!active() || typeof raw !== 'string' || raw.length > (this.host ? 768 : 49152)) return;
+      let data;
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+      if (!link.joined) {
+        if (this.host) {
+          if (data.k !== 'hi') return;
+          if (this.locked) {
+            channel.send(JSON.stringify({ refuse: 'locked' }));
+            return;
+          }
+        } else {
+          if (typeof data.refuse === 'string' && Object.prototype.hasOwnProperty.call(denied, data.refuse))
+            return this.fail(denied[data.refuse]);
+          if (![1, 2, 3].includes(data.seat)) return;
+          this.id = data.seat;
+        }
+        link.joined = true;
+        clearTimeout(link.timer);
+        if (!this.host) {
+          clearTimeout(this.timer);
+          return this.receive({ t: 'welcome', id: this.id, peers: [0, this.id] });
+        }
+        this.receive({ t: 'joined', id });
+      }
+      this.receive({ t: 'msg', from: id, data });
+    });
+    channel.on('close', lost);
+    channel.on('error', lost);
+    channel.on('iceStateChanged', (state) => {
+      clearTimeout(link.lost);
+      if (state === 'disconnected') link.lost = setTimeout(lost, 9500);
+      if (state === 'failed' || state === 'closed') lost();
+    });
+  }
+  lock(locked) {
+    this.locked = locked;
   }
   send(data, to = -1) {
     const message = JSON.stringify(data);
-    for (const { id, dc } of this.peers.values()) {
-      if ((to === -1 || id === to) && dc?.readyState === 'open' && dc.bufferedAmount < 192 * 1024) {
-        try {
-          dc.send(message);
-        } catch {}
-      }
+    for (const { id, channel, joined } of this.peers.values()) {
+      if (
+        !joined ||
+        (to !== -1 && id !== to) ||
+        !channel.open ||
+        channel.dataChannel?.bufferedAmount >= 192 * 1024
+      )
+        continue;
+      try {
+        channel.send(message);
+      } catch {}
     }
+  }
+  fail(why) {
+    if (this.closed) return;
+    this.close();
+    this.receive({ t: 'closed', why });
   }
   drop(id) {
     const link = this.peers.get(id);
@@ -163,10 +251,14 @@ export class DirectLink {
     this.peers.delete(id);
     clearTimeout(link.timer);
     clearTimeout(link.lost);
-    link.dc?.close();
-    link.pc.close();
+    link.channel.close();
   }
   close() {
+    this.closed = true;
+    clearTimeout(this.timer);
+    clearTimeout(this.reconnect);
+    clearTimeout(this.retry);
     for (const id of this.peers.keys()) this.drop(id);
+    this.peer?.destroy();
   }
 }

@@ -1,3 +1,4 @@
+import { PINNED, REACH, moveNames } from './moves.js';
 import { icon, face } from './art.js';
 import { coats } from './coats.js';
 import { target } from './challenge.js';
@@ -9,7 +10,7 @@ const captions = ['怒气 +38', '独占花阵 · 回血', '完美踩机 · 满�
 const rival = (c) => `<div class="foe" id="foe${c.i}" style="--coat:${coats[c.id].ink}">
   ${face(c.id)}<div><div class="nameTag">${coats[c.id].name}<strong id="win${c.i}"></strong></div>
   <div class="hpRail"><i id="rev${c.i}"></i><b id="hp${c.i}"></b></div>
-  <span id="pip${c.i}"></span></div></div>`;
+  </div></div>`;
 function bar(id, name, n) {
   return `<div class="combatMeter ${id}"><span>${name}</span><div class="hpRail">${id === 'hp' ? '<i id="rev' + n + '"></i>' : ''}<b id="${id}${n}"></b></div><strong id="val${id}"></strong></div>`;
 }
@@ -121,58 +122,64 @@ export function combatUpdate(ui, g, set, view) {
     bearings(ui, c, p, view, markers);
     health(cache, c);
     set('win' + c.i, c.kos + '/' + goal);
-    set(
-      'pip' + c.i,
-      c.out ? '倒地' : c.windup ? '要出爪' : c.fury >= 100 ? '满怒' : c.puff >= 80 ? '炸毛' : c.hp + ' HP'
-    );
+    const healthBar = cache['hp' + c.i];
+    if (healthBar.dataset.hp !== String(c.hp)) {
+      healthBar.dataset.hp = c.hp;
+      healthBar.parentElement.setAttribute('aria-label', coats[c.id].name + ' · 生命 ' + c.hp);
+    }
     cache['foe' + c.i].classList.toggle('down', !!c.out);
-    cache['foe' + c.i].classList.toggle('primed', !!c.windup || c.fury >= 100);
+    cache['foe' + c.i].classList.toggle('primed', !!c.windup || c.move === REACH || c.fury >= 100);
   }
   cache.combatTint.style.opacity = p.out ? 0.32 : ui.settings.shake ? p.lastHit * 1.5 : 0;
-  const danger = !p.evadeCD && p.ground && p.stamina >= 19 && g.cats.some((q) => threatening(p, q, 0.42));
-  const message = p.out
-    ? '爬起来还手！ ' + Math.ceil(p.out) + ' s'
-    : g.field.ending
-      ? '胜负已定'
-      : p.flurry
-        ? '连环猫猫拳！'
-        : p.riposte
-          ? ui.touch
-            ? '完美闪避 · 马上挥爪反击'
-            : '完美闪避 · 按 E 反击'
-          : danger && ui.settings.tips && g.elapsed < 18
-            ? ui.touch
-              ? '红区来袭 · 闪避'
-              : '红区来袭 · 按 C 闪避'
-            : p.stamina < 12
-              ? '喘口气，等体力恢复'
-              : p.fury >= 100
-                ? '怒气已满 · 下一爪重击'
-                : p.shielded
-                  ? '炸毛护体 · 减伤 28%'
-                  : !ui.settings.tips
-                    ? ''
-                    : g.field.contest && g.elapsed < 4
-                      ? '同场挑战 · ' + target(g.field.contest)
-                      : g.elapsed < 3.8
-                        ? g.field.name + '　' + g.field.rule
-                        : g.elapsed < 9 && !p.dealt
-                          ? ui.touch
-                            ? '靠近对手，按住挥爪'
-                            : '靠近对手，按住 E 连打'
-                          : p.puff >= 80
-                            ? '炸毛护体 · 挡下一击'
-                            : g.map === 1 && g.field.holder === p.i
-                              ? '占领中 · 持续回血'
-                              : '';
+  // Do not prompt for a dodge during an uninterruptible attack.
+  const canDodge =
+    !p.out &&
+    !p.move &&
+    !p.strikeLock &&
+    !p.stunTime &&
+    !p.flurry &&
+    !p.evadeCD &&
+    p.ground &&
+    p.stamina >= 19;
+  const danger = canDodge && g.cats.some((q) => threatening(p, q, 0.42));
+  const pinned = p.move === PINNED;
+  const canEscape = !p.evadeCD && p.stamina >= 15;
+  // At most one actionable tip. Damage, health and cooldowns already have
+  // their own visual channels, so avoid repeating the same number as a toast.
+  let message = '';
+  if (p.out) message = '起身 ' + Math.ceil(p.out) + ' s';
+  else if (pinned && canEscape) message = ui.touch ? '点挣脱' : '按 C 挣脱';
+  else if (!g.field.ending && !ui.toasts.length) {
+    if (p.riposte) message = ui.touch ? '点攻击反击' : '按 E 反击';
+    else if (danger && ui.settings.tips && g.elapsed < 12) message = ui.touch ? '闪避' : '按 C 闪避';
+    else if (ui.settings.tips && g.elapsed < 3.4)
+      message = g.field.contest ? '同场挑战 · ' + target(g.field.contest) : g.field.rule;
+    else if (ui.settings.tips && g.elapsed < 8 && !p.dealt)
+      message = ui.touch ? '按住攻击变招' : '按住 E 变招';
+  }
   cache.brace.hidden = !message;
   if (message) set('brace', message);
   if (ui.touch) {
     const paw = cache.controls.querySelector('.pad-paw'),
       dodge = cache.controls.querySelector('.pad-dodge');
     paw?.classList.toggle('lit', p.fury >= 100 || p.riposte > 0);
-    dodge?.classList.toggle('ready', danger);
-    dodge?.classList.toggle('charging', p.evadeCD > 0 || p.stamina < 19);
+    if (paw) {
+      // Show what this one button is doing without adding another panel.
+      const label = p.move && !pinned ? moveNames[p.move] : p.fury >= 100 ? '重击' : '攻击';
+      if (paw.getAttribute('aria-label') !== label) {
+        paw.setAttribute('aria-label', label);
+        paw.querySelector('span').textContent = label;
+      }
+    }
+    if (dodge) {
+      const label = pinned ? '挣脱' : '闪避';
+      if (dodge.getAttribute('aria-label') !== label) {
+        dodge.setAttribute('aria-label', label);
+        dodge.querySelector('span').textContent = label;
+      }
+    }
+    dodge?.classList.toggle('ready', pinned ? canEscape : danger);
+    dodge?.classList.toggle('charging', pinned ? !canEscape : !canDodge);
   }
 }
 
@@ -203,8 +210,6 @@ export function fightEvent(ui, g, e) {
     const who = per ? (per === g.player ? '你' : coats[per.id].name) : '躲避球';
     ui.toast(who + ' 击倒了 ' + (me ? '你' : coats[e.p.id].name), 'claw', me ? 'danger' : 'golden', 1.64);
   }
-  if (e.type === 'sidestep' && e.power && me && !e.p.skills?.includes('parry'))
-    ui.toast('完美闪避 · 怒气 +28', 'fast', 'golden', 1);
   if (e.type === 'arena' && me) ui.toast(captions[g.map], 'bolt', 'golden', 1);
 }
 

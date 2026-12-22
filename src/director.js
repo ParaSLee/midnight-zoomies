@@ -1,3 +1,4 @@
+import { closeupsReady, loadCloseups } from './furnishings.js';
 import { bakeLights } from './irradiance.js';
 import { clearBoom } from './camera.js';
 import { installDetail, Visibility } from './visibility.js';
@@ -9,7 +10,6 @@ import { Arena } from './arena.js';
 import { Flair } from './flair.js';
 import { Apartment } from './apartment.js';
 import { Things } from './things.js';
-import { Owner } from './owner.js';
 import { track, solids, walls, bed, touches, bounds, mapId } from './level.js';
 import { clamp, damp, mix, step, sin, cos, PI, dampAngle, dist } from './math.js';
 
@@ -20,7 +20,8 @@ function releaseMap(g, home, things, owner) {
   const meshes = new Set(),
     materials = new Set(),
     textures = new Set([home.pcOff, home.pcMessage, home.shading.value, home.aqua]);
-  for (const root of [home.root, things.root, things.effects, things.motes, owner.root]) {
+  for (const root of [home.root, things.root, things.effects, things.motes, owner?.root]) {
+    if (!root) continue;
     root.traverse((o) => {
       if (o.geometry && !o.isSprite) meshes.add(o.geometry);
       if (o.material) materials.add(o.material);
@@ -37,7 +38,8 @@ function releaseMap(g, home, things, owner) {
   g.renderer.renderLists.dispose();
 }
 export class Director {
-  constructor(g) {
+  constructor(g, Owner) {
+    this.Owner = Owner;
     this.g = g;
     this.loadMap();
     this.flair = new Flair(g);
@@ -80,7 +82,28 @@ export class Director {
     };
     this.aim = V();
   }
+  needsDetail(mode, classic) {
+    if (mode !== 'free' && mode !== 'race') return false;
+    return !this.fullRoom || ((mode === 'free' || classic) && !this.owner);
+  }
+  async explore(mode, classic) {
+    const resident = (mode === 'free' || classic) && !this.Owner;
+    const [actor] = await Promise.all([resident ? import('./owner.js') : null, loadCloseups()]);
+    if (actor) this.Owner = actor.Owner;
+    if (!this.fullRoom) {
+      this.loadMap();
+      this.snap = true;
+    } else if (resident) this.addResident();
+  }
+  addResident() {
+    this.owner = new this.Owner(this.home);
+    this.owner.root.visible = false;
+    this.owner.root.traverse((o) => {
+      if (o.isMesh && !o.material.transparent) o.layers.enable(1);
+    });
+  }
   loadMap() {
+    this.fullRoom = closeupsReady();
     const g = this.g;
     if (this.home) releaseMap(g, this.home, this.things, this.owner);
     this.blocks = solids.filter((b) => b.h > 1.18);
@@ -93,10 +116,11 @@ export class Director {
     this.things = new Things(this.home);
     installDetail(g, this.home.root);
     installDetail(g, this.things.propsGroup);
-    this.owner = new Owner(this.home);
+    this.home.ownerFill = g.light(0, -12, 0, 0xffd7af, 0.73, 2.21);
+    if (this.Owner) this.addResident();
     bakeLights(g, this.home.lights);
-    g.uniforms.movingLights.value.set(this.home.blueLight, this.owner.fill);
-    for (const group of [this.owner.root, this.things.propsGroup, ...this.home.vacuumModels]) {
+    g.uniforms.movingLights.value.set(this.home.blueLight, this.home.ownerFill);
+    for (const group of [this.things.propsGroup, ...this.home.vacuumModels]) {
       group.traverse((o) => {
         if (o.isMesh && !o.material.transparent) o.layers.enable(1);
       });
@@ -104,6 +128,20 @@ export class Director {
   }
   reset(game) {
     if (this.map !== game.map) this.loadMap();
+    // No person in the ring. Reuse the same dynamic light slot for a
+    // fixed ceiling bounce, never a headlight attached to the camera.
+    const slot = this.home.ownerFill;
+    const position = this.g.uniforms.lights.value[slot];
+    const color = this.g.uniforms.lightColors.value[slot];
+    if (game.field && this.map >= 2) {
+      const gym = this.map === 3;
+      position.set(game.field.x - 1.12, gym ? 2.738 : 2.346, game.field.z - 0.96, 1 / 37);
+      if (gym) color.set(4.05, 4.57, 5.04);
+      else color.set(4.27, 3.81, 3.03);
+    } else {
+      position.set(0, -12, 0, 1 / (2.21 * 2.21));
+      color.set(0.73, (0.73 * 215) / 255, (0.73 * 175) / 255);
+    }
     this.front = this.cinema = false;
     this.shot = null;
     this.cam.clearViewOffset();
@@ -685,8 +723,19 @@ export class Director {
     this.home.robots(game.robots);
     this.arena.frame(game, this.home, t, !!this.photo);
     this.home.screens(game, t);
-    this.owner.root.visible = !game.noOwner;
-    this.owner.pose(game.owner, game.person, bed, t, game.mode === 'free' ? game.player : null, game.player);
+    if (this.owner) {
+      this.owner.root.visible = !game.noOwner;
+      if (!game.noOwner)
+        this.owner.pose(
+          game.owner,
+          game.person,
+          bed,
+          t,
+          game.mode === 'free' ? game.player : null,
+          game.player
+        );
+      else if (!game.field) this.g.uniforms.lights.value[this.owner.fill].y = -12;
+    }
     this.things.update(game, t, dt, this.faceCam, !!this.photo || this.cinema);
     this.flair.frame(game, t, dt, this.photo ? 0 : this.sprint * this.shake);
     const f = this.g.shadowFocus;
@@ -709,7 +758,10 @@ export class Director {
         z += dz * influence;
       }
     }
-    if (mapId === 0) dir.set(x, 1, z);
+    if (game.field && mapId >= 2) {
+      const ceiling = this.g.uniforms.lights.value[this.home.ownerFill];
+      dir.set(ceiling.x - f.x, ceiling.y, ceiling.z - f.z);
+    } else if (mapId === 0) dir.set(x, 1, z);
     else {
       dir.copy(this.g.uniforms.sunDir.value);
       dir.y += 0.261;
@@ -723,6 +775,7 @@ export class Director {
     return this.project(x, cat.y + 0.559 + 0.043 * cat.act.arch - 0.278 * cat.nap, z);
   }
   ownerHead() {
+    if (!this.owner) return { visible: false };
     this.owner.head.getWorldPosition(offset);
     return this.project(offset.x, offset.y + 0.42, offset.z);
   }

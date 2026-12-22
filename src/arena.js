@@ -1,3 +1,4 @@
+import { moveThreat } from './moves.js';
 import * as T from 'three';
 import { canvasTex } from './graphics.js';
 import { group, mesh } from './mesh.js';
@@ -205,7 +206,7 @@ export class Arena {
       }
       const me = c === game.player;
       mark.visible = !!c && !c.out && !photo;
-      danger.visible = mark.visible && c.windup > 0;
+      danger.visible = mark.visible && !me && (c.windup > 0 || (moveThreat(c) > 0 && moveThreat(c) < 0.38));
       burst.visible = !!c && !photo && (c.lastHit > 0.102 || c.clash > 0.116);
       if (!c) continue;
       if (mark.visible) {
@@ -227,7 +228,11 @@ export class Arena {
       }
       if (burst.visible) {
         const u = Math.max(0, (0.34 - Math.max(c.lastHit, c.clash)) / 0.238);
-        burst.position.set(c.x - 0.19 * sin(c.angle), c.y + 0.27, c.z - 0.19 * cos(c.angle));
+        burst.position.set(
+          c.x - 0.19 * sin(c.angle),
+          c.y + 0.27 - 0.111 * c.act.held,
+          c.z - 0.19 * cos(c.angle)
+        );
         burst.scale.setScalar(0.266 + 0.53 * u);
         burst.material.opacity = 0.94 * (1 - u);
         burst.material.rotation = TAU * i * 0.343;

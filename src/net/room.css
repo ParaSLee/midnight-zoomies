@@ -29,7 +29,6 @@
   white-space: nowrap;
 }
 .netButtons,
-.netReply,
 .netBottom {
   display: flex;
   align-items: center;
@@ -159,7 +158,6 @@
   font-size: 0.76em;
   letter-spacing: 0.07em;
 }
-.netReply .solid,
 .netCode .solid {
   width: auto;
 }
@@ -594,8 +592,6 @@
   .netBottom {
     margin-top: 0.78em;
   }
-  .online.net-invite,
-  .online.net-answer,
   .online.net-share {
     width: min(90vw, 42em);
     padding-left: 18.8em;
@@ -724,4 +720,18 @@
   width: 0.62em;
   height: 0.62em;
   vertical-align: 0.06em;
+}
+
+.netRoomID #netQr {
+  width: clamp(5.2em, 10vh, 7em);
+  height: clamp(5.2em, 10vh, 7em);
+  border-radius: 0.28em;
+}
+.netRoomID .netLink {
+  white-space: nowrap;
+}
+.netRoomID > div {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
 }

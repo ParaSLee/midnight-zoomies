@@ -1,106 +1,98 @@
-// A cut list for two in-engine trailers. Seeks run every simulation tick,
-// including voice scheduling, paw contacts and the AI. Only audio output is
-// suppressed during seeks. Slow-motion shots use the player's Replay class.
+// A cut list for landscape and portrait captures. Every action uses normal
+// controls against the live AI. Seek by playing all intervening ticks. Replays
+// use the stored input tape, the in-game camera and its actual slow motion.
 export function createArenaReel(d, drivers) {
-  const { fight, play } = drivers();
+  const { fight } = drivers();
   const { game, sound } = d;
   const tall = innerHeight > innerWidth;
+  // Map, coat, bout, start/end simulation time, opponent for solo games.
   const roll = [
-    // Map, skin, action, input time in/out, held call.
-    [0, 0, 'battle', 0, 3.61, 'meow'],
-    [0, 0, 'replay', 2.46, 3.44],
-    [1, 2, 'duel', 0, tall ? 2.16 : 3.86, 'chatter'],
-    [2, 3, 'battle', tall ? 4.41 : 3.46, 5.96, 'meow'],
-    [2, 3, 'replay', 4.32, 5.83],
-    [3, 4, 'battle', tall ? 2.84 : 0.94, 5.41, 'chatter'],
-    [3, 4, 'replay', tall ? 16.81 : 15.31, 17.91],
+    [0, 0, 'box', 0, 3.24, 1],
+    [1, 5, 'kick', 0, 2.57, 4],
+    [1, 5, 'replay', 0.38, 1.69],
+    [2, 2, 'pounce', 0, 2.85, 3],
+    [2, 2, 'replay', 0.14, 1.026],
+    [3, 4, 'battle', 0, 4.34],
     ...(tall
       ? []
       : [
-          [1, 5, 'duel', 0.82, 2.45, 'silent'],
-          [1, 5, 'replay', 4.67, 5.85],
-          [0, 0, 'free', 0.35, 1.62],
-          [1, 5, 'free', 0.45, 2.16],
-          [2, 3, 'free', 0.71, 2.84],
-          [3, 4, 'free', 0.44, 2.54],
+          [3, 4, 'replay', 6.99, 7.982],
+          [0, 3, 'battle', 1.14, 4.895],
+          [0, 3, 'replay', 4.12, 5.101],
+          [1, 1, 'roam', 0, 1.82],
         ]),
-    [0, 3, 'tour', 0, 1.24],
-    [0, 3, 'station', 0, tall ? 1.64 : 4.85, 'meow'],
-    [0, 3, 'choices', 0, 2.14],
-    [0, 0, 'menu', 0, 1.36],
+    [0, 4, 'menu', 0, 1.72],
   ];
   const playing = new WeakMap();
-  let current = -1,
+  let shot = -1,
     drive,
-    clock = 0;
+    until;
   const events = (d.capturedEvents = []);
-  const output = game.onEvent;
+  const forward = game.onEvent;
   game.onEvent = (e) => {
-    if (
-      ['arena', 'clash', 'meow', 'knockout', 'playWin', 'flurry', 'damage', 'returnBall', 'whistle'].includes(
-        e.type
-      )
-    )
-      events.push([current, e.type, e.line ?? null, game.replay, +game.elapsed.toFixed(3), !!e.power]);
-    output(e);
-  };
-  const tour = () => {
-    const next = Math.random;
-    Math.random = () => 97.5 / 900000000;
-    try {
-      d.command('tour');
-    } finally {
-      Math.random = next;
+    if (['arena', 'clash', 'meow', 'knockout', 'flurry', 'damage', 'technique'].includes(e.type)) {
+      events.push([shot, e.type, e.line ?? null, game.replay, +game.elapsed.toFixed(3), !!e.power, e.kind]);
     }
+    forward(e);
+  };
+  const strategy = (action) => {
+    const base = fight(action === 'battle');
+    let first = true;
+    return (g) => {
+      if (action === 'roam') {
+        if (first) g.tap('meow');
+        first = false;
+        return { z: g.time < 1.29 ? 0.76 : 0 };
+      }
+      if (action === 'kick' && g.time < 1.5) return { pawHeld: true, meowHeld: true, x: 1, z: 0.35 };
+      if (action === 'box' && g.time < 1.37) return { pawHeld: true, meowHeld: true };
+      if (action === 'pounce' && g.time < 1.32) {
+        if (first) g.tap('dodge');
+        first = false;
+        return { pawHeld: g.time > 0.244, meowHeld: true };
+      }
+      return base(g);
+    };
   };
   async function cue() {
-    const [map, skin, mode, start, , chant] = roll[++current];
+    const [map, skin, action, start, end, rival] = roll[++shot];
     const out = sound.event;
     sound.event = () => {};
     try {
-      if (mode === 'replay' || mode === 'choices') {
+      if (action === 'replay') {
         d.run(77, drive);
         if (game.phase !== 'result') throw Error('Match did not finish');
-        if (mode === 'replay') {
-          d.command('replay');
-          d.command('hide');
-          if (!game.replay) throw Error('No replay available');
-          drive = undefined;
-        } else {
-          if (game.rank !== 1) throw Error('Tour route needs another attempt');
-          tour();
-        }
-      } else if (mode === 'station') {
-        await d.command('station');
-        drive = fight(chant);
+        d.command('replay');
+        d.command('hide');
+        if (!game.replay) throw Error('No replay available');
+        drive = undefined;
       } else {
         d.reset('menu');
         if (game.map !== map) await d.command('map-' + map);
         d.command('skin-' + skin);
-        d.reset('menu');
-        if (mode === 'menu') drive = undefined;
-        else if (mode === 'tour') tour();
-        else {
-          d.command(mode);
-          drive = mode === 'free' ? play() : fight(chant);
-        }
+        const mode =
+          action === 'menu' ? 'menu' : action === 'roam' ? 'free' : action === 'battle' ? 'battle' : 'duel';
+        d.reset(mode, false, null, rival);
+        drive = mode === 'menu' ? undefined : strategy(action);
       }
-      if (game.map !== map || game.skin !== skin) throw Error('Failed to select take ' + current);
+      if (game.map !== map || game.skin !== skin) throw Error('Failed to select take ' + shot);
       for (let i = 0; i < Math.round(start * 90); i++) {
         d.advance(1 / 90, drive);
         if (i % 6 === 5) d.render(6 / 90);
       }
       d.g.previousTime = -1;
-      clock = start;
+      until = end;
       sound.update(game);
     } finally {
       sound.event = out;
     }
   }
+  let time = Infinity;
   return async function capture(fps) {
-    if (current < 0 || clock >= roll[current][4] - 1e-6) {
-      if (current === roll.length - 1) return 'outro';
+    if (shot < 0 || time >= until - 1e-6) {
+      if (shot === roll.length - 1) return 'outro';
       await cue();
+      time = roll[shot][3];
     }
     const dt = d.rate() / fps;
     if (game.phase !== 'result') {
@@ -115,7 +107,7 @@ export function createArenaReel(d, drivers) {
       }
       animation.currentTime = 1000 * (window.recordTime - playing.get(animation));
     }
-    clock += dt;
-    return current + ' ' + roll[current][2] + ' ' + game.map + ' ' + clock.toFixed(2) + ' / ' + game.phase;
+    time += dt;
+    return shot + ' ' + roll[shot][2] + ' ' + game.map + ' ' + time.toFixed(2) + ' / ' + game.phase;
   };
 }

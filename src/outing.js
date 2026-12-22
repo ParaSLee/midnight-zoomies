@@ -10,14 +10,14 @@ const job = (key, title, total, tip) => ({ key, title, total, tip });
 export const outingList = [
   [
     job('laser', '扑住红点', 4, '追到光点上，或在旁边挥爪'),
-    job('chorus', '引来猫咪回话', 3, '靠近猫咪叫阵，等它回嘴'),
+    job('gather', '吸引同伴', 3, '在同伴附近猫叫，让它们转头'),
     job('tv', '打开电视', 1, '跳上客厅茶几，拍遥控器'),
     job('smash', '打翻物品', 4, '冲过去或挥爪扫落杯子'),
   ],
   [
     job('snack', '抢到投喂', 3, '找地上的光圈接零食，别让同伴先叼走'),
     job('cup', '碰翻茶具', 1, '掀翻茶壶或茶杯'),
-    job('clap', '和猫击掌', 1, '面对面叫阵，等它举爪时挥爪'),
+    job('clap', '和猫击掌', 1, '靠近同伴猫叫，等它举爪时挥爪'),
     job('keys', '乱敲键盘', 1, '跳上电脑桌，踩过键盘'),
   ],
   [
@@ -30,7 +30,7 @@ export const outingList = [
     job('coach', '完成体育口令', 4, '在老师附近，听哨后按提示做动作'),
     job('tv', '打开投影', 1, '找到遥控器，跳上讲台挥爪'),
     job('smash', '打翻文具杂物', 4, '冲过笔筒、纸巾盒或杯子'),
-    job('chorus', '叫同学接话', 3, '靠近猫咪叫阵，等它回嘴'),
+    job('gather', '操场集合', 3, '靠近同伴猫叫，吸引它们的注意'),
   ],
 ];
 
@@ -68,7 +68,7 @@ export function findTask(game, key) {
     case 'tv':
       return course.remote;
     case 'clap':
-    case 'chorus':
+    case 'gather':
     case 'swat':
       return closest(game.cats, p, (c) => c !== p && !c.out);
     default:
@@ -77,7 +77,7 @@ export function findTask(game, key) {
 }
 
 export const activityNames = ['镭射捕手', '茶点争夺', '接球高手', '体育课'];
-export const cues = ['跳起来', '挥爪', '叫阵', '冲刺'];
+export const cues = ['跳起来', '挥爪', '猫叫', '冲刺'];
 export const activityFields = 'px py pz tx tz active age cooldown success cue round rival flight lift'.split(
   ' '
 );
@@ -315,7 +315,7 @@ function play(g, c, dt) {
         a.active = 0;
         a.cooldown = 1.04;
         g.event('stolen', { p: q });
-        speak(g, q, 'mine');
+        speak(g, q, 'trill');
       }
       return;
     }

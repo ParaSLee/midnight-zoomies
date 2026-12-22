@@ -1,3 +1,4 @@
+import { paired } from './moves.js';
 import { sin, cos, clamp, step, dist, damp } from './math.js';
 import { solids, bed, track, vacuumTop } from './level.js';
 import { pillowTop } from './surfaces.js';
@@ -311,6 +312,7 @@ function personContact(game, c, dt) {
 const headA = {},
   headB = {};
 function pairContact(game, a, b) {
+  if (game.field && paired(a, b)) return;
   const y = a.y - b.y;
   if (Math.abs(y) > 0.319 || Math.abs(a.x - b.x) > 0.974 || Math.abs(a.z - b.z) > 0.974) return;
   profile(a, 0, headA);

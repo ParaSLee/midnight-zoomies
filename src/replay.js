@@ -17,7 +17,13 @@ export class Replay {
     this.position = 0;
   }
   contact(game, e) {
-    if (e.type === 'knockout' || (e.type === 'damage' && e.power) || e.type === 'clash') {
+    const finish =
+      e.type === 'damage' &&
+      (e.power ||
+        e.kind === 'pounce' ||
+        (e.kind === 'kick' && e.count === 3) ||
+        (e.kind === 'box' && e.count === 2));
+    if (e.type === 'knockout' || finish || e.type === 'clash') {
       this.events.push({ type: e.type, t: game.elapsed, a: e.attacker ?? e.other, b: e.p.i });
     }
   }
@@ -50,11 +56,8 @@ export class Replay {
       (p.meow ? 16 : 0) |
       (p.paw ? 32 : 0) |
       (game.player.jumpQueue > 0 ? 64 : 0) |
-      (p.chatter ? 128 : 0) |
       (input.meowHeld ? 256 : 0) |
-      (input.chatterHeld ? 512 : 0) |
       (input.pawHeld ? 1024 : 0) |
-      ((input.voice || 0) << 11) |
       (p.dodge ? 1 << 18 : 0);
     const x = input.x || 0,
       z = game.field ? input.z || 0 : 0,
@@ -72,16 +75,13 @@ export class Replay {
     if (bits & 8) game.tap('jump');
     if (bits & 16) game.tap('meow');
     if (bits & 32) game.tap('paw');
-    if (bits & 128) game.tap('chatter');
     if (bits & (1 << 18)) game.tap('dodge');
     // Pausing live play cancels a buffered jump.
     if (!(bits & 64)) game.player.jumpQueue = 0;
     return {
       x,
       z,
-      voice: (bits >>> 11) & 127,
       meowHeld: !!(bits & 256),
-      chatterHeld: !!(bits & 512),
       pawHeld: !!(bits & 1024),
       boost: !!(bits & 1),
       brake: !!(bits & 2),

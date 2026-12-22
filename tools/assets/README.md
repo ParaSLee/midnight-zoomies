@@ -2,7 +2,7 @@
 
 [游戏资源目录](../../src/assets/)已包含两种发行版需要的压缩文件。修改玩法、构建或游玩都可以直接使用这些文件。需要重新烘焙场景、改变模型或更换录音时，再用这里的脚本。原始资产的项目页、作者和许可见 [CREDITS.md](../../CREDITS.md)。
 
-以下命令均从仓库根目录执行。主项目依赖提供 Three.js、Playwright 和 esbuild。子目录单独安装 sharp 和 meshoptimizer。
+以下命令均从仓库根目录执行。主项目依赖包含 Three.js、Playwright、esbuild、sharp 和 meshoptimizer。仍可在素材目录独立安装相同版本的 sharp 和 meshoptimizer。
 
 ```sh
 npm ci
@@ -52,20 +52,20 @@ node tools/assets/audio.mjs raw/sounds
 
 动作数据、模型和图片变动后，重新生成对应的图片并构建两个入口。用 `npm test` 和 `npm run test:browser` 检查动作接触与离线载入。
 
-## 生成猫语库
+## 生成猫声库
 
-日常开发直接使用提交的 `src/assets/voices.mp3` 和 `src/assets/voices.js`。需要修改台词或重新录制时，使用 Python 3.12、FFmpeg 和单独的工作目录。模型与原录音只用于离线处理。
-
-1. 下载 [sherpa-onnx 的 Kokoro 多语言模型 v1.1](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2)。此版本使用的归档 SHA-256 为 `b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed`。解压到 `.shots/voice-work/kokoro-multi-lang-v1_1/`，该目录包含 `model.onnx`、`voices.bin`、`tokens.txt`、`lexicon-zh.txt` 和 `espeak-ng-data/`。
-2. 按[猫语库来源表](../../CREDITS.md#猫语库)中的编号，将 39 份原始 MP3 放入 `.shots/voice-work/raw/`，文件名使用四位数字，如 `0098.mp3`。时间码对应原 MP3，重新编码可能移动剪切点。
-3. 在仓库根目录执行下列命令。设置 `FFMPEG` 可指定工具路径。
+默认构建直接使用 `src/assets/voices.mp3` 与 `src/assets/voices.js`。如需重做，将[猫声录音清单](../../CREDITS.md#猫声录音)中的 40 份原始 MP3 按四位编号保存到 `.shots/voice-work/raw/`，如 `0098.mp3`、`0817.mp3`。安装带 libmp3lame 的 FFmpeg，可用 `FFMPEG` 指定路径。
 
 ```sh
 python3.12 -m venv .shots/voice-tools
 .shots/voice-tools/bin/python -m pip install -r tools/assets/requirements-voices.txt
-.shots/voice-tools/bin/python tools/assets/voices.py .shots/voice-work
+.shots/voice-tools/bin/python tools/assets/voices.py .shots/voice-work/raw
 npm test
-npm run test:browser
+npm run test:site
 ```
 
-`takes/` 会缓存朗读结果，修改台词或参数后需删除对应的语音缓存再运行。`cuts/` 保留经过处理的单条 WAV 供试听。片段按发声角色和台词键编号，在成品 MP3 中保留静音间隔，口型按每秒 40 个样本记录。更新素材时应同时提交音频和索引。
+`CUTS` 以秒指定原始区间。`ROLLS` 记录对峙长音、尾音和节拍数。每段的口型从处理后的波形提取，播放时按各猫的声调对齐。编码固定为 24 kHz、48 kbps 单声道，关闭 bit reservoir 与 Xing 头。更改参数时应同步修改 [voice-chunks.mjs](../voice-chunks.mjs)，并用浏览器核对两种发行方式下所有录音的采样误差。
+
+修改飞扑、站拍、抱蹬或挣脱的动作后，保持开发服务器开启，执行 `SPRITES_ONLY=1 MOVES_ONLY=1 node tools/assets/overhead.mjs` 重新生成轻量版动作图集。网页构建会自动生成半分辨率预览和远景家具，源贴图与近景模型保持完整。
+
+正式构建用 [mesh-delta.mjs](./mesh-delta.mjs) 把网格位置、UV、三角索引与法线转成整数差分，将高低字节分开后再压缩。原始文件保持不动。每次构建都会解码比对，数据不一致则终止构建。[回归测试](../../tests/streaming.test.mjs) 还会用游戏里的解码器逐字节核对六个模型文件。

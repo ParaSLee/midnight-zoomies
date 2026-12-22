@@ -1,3 +1,4 @@
+import { listen, resetSound, heard } from './hearing.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import decode from 'jsqr';
@@ -608,7 +609,7 @@ test(
 );
 
 test(
-  'Two new cats: touch call, high five, glancing hit and reply work offline',
+  'Two new cats: touch call, high five, glancing hit and silent counter work offline',
   { timeout: 36000 },
   async () => {
     await runBrowser({ mobile: true, w: 390, h: 844 }, async ({ page, shot }) => {
@@ -627,7 +628,7 @@ test(
       // A nearby laser dot can be caught in the very same sweep.
       await page.getByText('默契击掌', { exact: true }).waitFor();
       assert.ok(Number(await page.textContent('#ns')) >= 86);
-      await page.getByText('成交！', { exact: true }).waitFor();
+      assert.equal(await page.locator('.catLine').count(), 0);
       await shot('phone-high-five');
       await tap('pause');
       await tap('home');
@@ -637,7 +638,7 @@ test(
       await tap('free');
       await paw();
       await page.waitForFunction(() => document.getElementById('ns').textContent === '55');
-      await page.getByText('还你的！', { exact: true }).waitFor();
+      await page.waitForFunction(() => Number(document.getElementById('valhp').textContent) < 100);
       await shot('phone-counter');
       await tap('pause');
       await tap('home');
@@ -650,7 +651,7 @@ test(
       await tap('net-accept');
       await page
         .locator('#netError')
-        .getByText(/粘贴房主/)
+        .getByText(/六位房间号/)
         .waitFor();
       await tap('net-back');
       await tap('net-back');
@@ -681,101 +682,64 @@ test(
 );
 
 test(
-  'The offline voice bank previews 96 non-empty regions. F and R play the same take as the bubble',
-  { timeout: 44000 },
+  'One voice key uses real nonempty cat recordings, holds to repeat and never cuts off an audible call',
+  { timeout: 45000 },
   async () => {
-    await runBrowser({ w: 1216, h: 760, lite: true }, async ({ page, click, wait, shot }) => {
-      const { clips, takeFor } = await import('../src/voices.js');
-      await page.evaluate(() => {
-        // Observe Web Audio after MP3 decoding in the actual release. A
-        // synthetic beep or a caption alone will not pass these checks.
-        window.selectedAudio = [];
-        const old = AudioBufferSourceNode.prototype.start;
-        AudioBufferSourceNode.prototype.start = function (_when, offset, duration) {
-          if (this.buffer?.duration > 240) {
-            const data = this.buffer.getChannelData(0),
-              hz = this.buffer.sampleRate;
-            let energy = 0;
-            for (let j = Math.floor(offset * hz); j < (offset + duration) * hz; j += 32)
-              energy += data[j] ** 2;
-            window.selectedAudio.push({ offset, duration, energy });
-          }
-          return old.apply(this, arguments);
-        };
-      });
-      await click('skin-2');
-      await click('voices');
-      await click('listen-1');
-      await page.waitForFunction(() => window.selectedAudio.length > 0, null, { timeout: 13500 });
-      await shot('audition');
-      const picked = await page.evaluate(() => {
-        window.selectedAudio.length = 0;
-        const result = [];
-        for (const tab of document.querySelectorAll('.vGroup button')) {
-          tab.click();
-          for (const clip of document.querySelectorAll('.vTake')) {
-            clip.click();
-            result.push({ text: clip.querySelector('span').textContent, audio: window.selectedAudio.at(-1) });
-          }
-        }
-        return result;
-      });
-      assert.equal(picked.length, 96);
-      for (const [i, play] of picked.entries()) {
-        const source = takeFor(2, i + 1);
-        assert.equal(play.text, source.text);
-        assert.ok(Math.abs(play.audio.offset - source.start) < 0.001);
-        assert.ok(Math.abs(play.audio.duration - source.duration) < 0.001);
-        assert.ok(play.audio.energy > 0.02, 'silent region ' + (i + 1));
-      }
-      await click('tab-3');
-      await click('listen-41');
-      await click('pin');
-      assert.match(await page.innerText('#vCurrent'), /我没毛啊/);
-      await page.keyboard.press('Escape');
-      await click('duel');
+    await runBrowser({ w: 1216, h: 760, lite: true }, async ({ page, click, wait }) => {
+      const { clips } = await import('../src/voices.js');
+      await listen(page);
+      assert.equal(await page.locator('[data-cmd="voices"]').count(), 0);
+      await click('free');
+      await page.keyboard.press('r');
+      await wait(160);
+      assert.equal(await page.evaluate(() => heard.length), 0);
       await page.keyboard.press('f');
-      await page.locator('.catLine.gold').waitFor();
-      const inspect = async () => {
-        const bubble = page.locator('.catLine.gold');
-        const line = Number(await bubble.getAttribute('data-clip'));
-        assert.equal(await bubble.textContent(), clips[line].text);
-        const audio = await page.evaluate(
-          (start) => window.selectedAudio.filter((item) => Math.abs(item.offset - start) < 0.004).at(-1),
-          clips[line].start
-        );
-        assert.ok(audio && audio.energy > 0.02);
-        return clips[line];
-      };
-      assert.equal((await inspect()).key, 'custom');
-      await wait(261);
-      await page.keyboard.down('r');
-      await page.waitForFunction(() => document.querySelector('.catLine.gold')?.textContent.includes('内个'));
-      assert.match((await inspect()).text, /内个/);
-      await wait(1170);
-      await page.keyboard.up('r');
-      await page.keyboard.press('v');
-      assert.match(await page.innerText('#vCurrent'), /我没毛啊/);
-      await click('shuffle');
-      await page.keyboard.press('v');
-      await click('resume');
-      await page.keyboard.down('f');
-      await page.waitForFunction(
-        () => document.querySelector('.catLine.gold')?.textContent.includes('老吴老吴老吴'),
-        null,
-        { timeout: 5750 }
+      const first = (await heard(page))[0];
+      const find = (call) => clips.find((c) => Math.abs(c.start - call.offset) < 0.0001);
+      assert.equal(find(first).group, 'meow');
+      const silent = await page.evaluate(
+        (clips) => {
+          const s = recording.getChannelData(0),
+            hz = recording.sampleRate;
+          return clips
+            .filter((c) => {
+              const a = Math.round(hz * c.start),
+                b = Math.round(hz * (c.start + c.duration));
+              let energy = 0;
+              for (let i = a; i < b; i++) energy += s[i] * s[i];
+              return !(energy / (b - a) > 0.00025);
+            })
+            .map((c) => c.id);
+        },
+        clips.map(({ id, start, duration }) => ({ id, start, duration }))
       );
-      assert.equal((await inspect()).key, 'triple');
-      await shot('held-call');
-      await page.keyboard.up('f');
+      assert.deepEqual(silent, []);
+      await page.waitForFunction(() => window.heard[0].end > 0);
       await click('pause');
       await click('home');
-      await click('voices');
-      assert.match(await page.innerText('#vCurrent'), /不重复轮换/);
+      await resetSound(page);
+      await click('duel');
+      await page.keyboard.down('f');
+      await heard(page);
+      await page.keyboard.up('f');
+      for (let i = 0; i < 5; i++) await page.keyboard.press('f');
+      await wait(210);
+      const combat = await page.evaluate(() => window.heard);
+      assert.ok(combat.some((c) => ['growl', 'yowl', 'hiss', 'snarl', 'roll'].includes(find(c).group)));
+      const ourCall = combat.find((c) => Math.abs(c.rate - 1) < 0.0001);
+      assert.ok(ourCall);
+      assert.equal(ourCall.stops.length, 1);
+      assert.ok(ourCall.stops[0] >= ourCall.time + ourCall.len / ourCall.rate - 0.003);
+      assert.equal(await page.locator('.catLine, #ownerBubble, [data-press="chatter"]').count(), 0);
+      await page.keyboard.down('f');
+      await page.waitForFunction(() => window.heard.filter((c) => Math.abs(c.rate - 1) < 0.0001).length >= 2);
+      await page.keyboard.up('f');
+      const calls = await page.evaluate(() => heard.filter((c) => Math.abs(c.rate - 1) < 0.0001));
+      assert.ok(calls[1].time >= calls[0].time + calls[0].len / calls[0].rate - 0.01);
+      assert.notEqual(find(calls[0]).id, find(calls[1]).id);
     });
   }
 );
-
 test(
   'First action is a four-cat brawl. Combat and guidance work with phone controls and rotation',
   { timeout: 41000 },
@@ -796,9 +760,16 @@ test(
       assert.equal(await page.locator('.pad-nap').count(), 0);
       await pad('paw');
       await page.waitForFunction(() => Number(document.getElementById('valfury')?.textContent) > 0);
-      await pad('chatter');
-      await page.waitForFunction(() => document.querySelector('.catLine.gold')?.textContent.includes('内个'));
-      assert.ok(Number(await page.textContent('#valpuff')) >= 40);
+      assert.deepEqual(
+        await page
+          .locator('#controls button.pad')
+          .evaluateAll((els) => els.map((el) => el.dataset.press).sort()),
+        ['dodge', 'meow', 'paw']
+      );
+      await pad('meow');
+      await page.locator('.pad-meow.sounding').waitFor();
+      assert.equal(await page.locator('.catLine').count(), 0);
+      assert.ok(Number(await page.textContent('#valpuff')) > 0);
       await shot('mobile-battle');
       await pad('dodge');
       await page.setViewportSize({ width: 844, height: 390 });

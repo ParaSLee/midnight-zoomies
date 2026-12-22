@@ -1,9 +1,7 @@
 import * as T from 'three';
 import { bytes, texture } from './rig.js';
 import { group, mesh } from './mesh.js';
-import models from './assets/furniture.bin';
-import objects from './assets/objects.bin';
-import distance from './assets/distance.bin';
+import bank from './ring-bank.js';
 import wares from './assets/wares.webp';
 import armchair from './assets/armchair.webp';
 import chester from './assets/chester.webp';
@@ -21,8 +19,7 @@ const albedo = { wares, armchair, chester, settee, fern, fernLeaf, taro, taroLea
 export const woodGrain = () => texture(timber, true);
 export const upholstery = () => texture(wool, true);
 
-const reduced = bytes(distance);
-let next = 0;
+let reduced, next;
 function loadModels(packed) {
   const data = bytes(packed);
   const headerSize = new DataView(data.buffer, data.byteOffset, 4).getUint32(0, true);
@@ -51,10 +48,12 @@ function loadModels(packed) {
     attr('uv', take(Uint16Array, count * 2), 2, 65535);
     geo.setIndex(new T.BufferAttribute(take(Uint16Array, indices), 1));
     attr('normal', take(Int8Array, count * 3), 3, 127);
-    const n = reduced[next] + (reduced[next + 1] << 8);
-    next += 2;
-    if (n) geo.userData.far = new Uint16Array(reduced.buffer, reduced.byteOffset + next, n);
-    next += n * 2;
+    if (reduced) {
+      const n = reduced[next] + (reduced[next + 1] << 8);
+      next += 2;
+      if (n) geo.userData.far = new Uint16Array(reduced.buffer, reduced.byteOffset + next, n);
+      next += n * 2;
+    }
     geo.applyMatrix4(new T.Matrix4().fromArray(matrix));
     geo.computeBoundingBox();
     const e = (library[name] ??= { bounds: new T.Box3(), meshes: [] });
@@ -72,8 +71,23 @@ function loadModels(packed) {
   }
   return library;
 }
-const library = { ...loadModels(models), ...loadModels(objects) };
-if (next !== reduced.length) throw new Error('Furniture level mismatch');
+function unpackBank({ parts, distance }) {
+  reduced = distance ? bytes(distance) : null;
+  next = 0;
+  const loaded = Object.assign({}, ...parts.map(loadModels));
+  if (reduced && next !== reduced.length) throw Error('Furniture level mismatch');
+  return loaded;
+}
+let library = unpackBank(bank);
+let ready = !bank.preview;
+export const closeupsReady = () => ready;
+export async function loadCloseups() {
+  if (ready) return;
+  const { default: full } = await import('./room-bank.js');
+  if (ready) return;
+  library = unpackBank(full);
+  ready = true;
+}
 const coolWhite = 0xffffff;
 export function furnish(d, p, model, x, y, z, width, height, depth, ry = 0, tint = coolWhite) {
   const a = group(p, x, y, z, ry);

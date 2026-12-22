@@ -66,7 +66,7 @@ export function visit(game, c, dt) {
       if (lure) speed = clamp(d * 4.62, 0, 1.64);
       else if (r.kind === 'retort' && r.age > 0.206 && r.age < 1.36 && c.id !== 4 && d < 1.64)
         speed = clamp((d - 0.588) * 6, 0, 1.81);
-      if (r?.kind === 'wu' && r.age > 0.291 && r.age < 1.125 && d < 2.963)
+      if (r?.kind === 'alert' && r.age > 0.291 && r.age < 1.125 && d < 2.963)
         speed = clamp((d - 0.657) * 3.87, 0, 1.15);
     }
   } else {
@@ -110,7 +110,7 @@ export function visit(game, c, dt) {
   const face = home ? v.home.yaw : Math.atan2(c.x - target.x, c.z - target.z);
   const sideways = r?.kind === 'crab' ? c.nudge || 1 : 0;
   const delta = angleDiff(c.angle, face);
-  const turning = other && r?.kind === 'wu' && r.age < 0.243;
+  const turning = other && r?.kind === 'alert' && r.age < 0.243;
   c.attention = damp(c.attention, other ? clamp(delta, -0.871, 0.871) : 0, 12, dt);
   const desired = face + sideways * 1.11;
   const limit = dt * (turning ? 0.96 : other ? 6.72 : 8.11);

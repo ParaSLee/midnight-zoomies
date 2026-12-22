@@ -4,15 +4,10 @@ import { japan } from './maps/japan.js';
 import { america } from './maps/america.js';
 import { school } from './maps/school.js';
 
-export const maps = [
-  { name: '午夜公寓', location: '上海', time: '00:17', label: '雨夜霓虹', key: 'midnight', plan: midnight },
-  { name: '日式住宅', location: '京都', time: '16:48', label: '和室夕照', key: 'japan', plan: japan },
-  { name: '美式住宅', location: '波特兰', time: '08:26', label: '林间晨光', key: 'america', plan: america },
-  { name: '放学以后', location: '学校', time: '17:36', label: '黄昏校园', key: 'school', plan: school },
-];
-
-// Keep the existing apartment record keys when reading older saves.
-export const recordKey = (s) => (s.map ? maps[s.map].key + '.' : '') + 'record' + s.level + '_' + s.laps;
+import { places } from './places.js';
+export { recordKey } from './places.js';
+const plans = [midnight, japan, america, school];
+export const maps = places.map((place, i) => ({ ...place, plan: plans[i] }));
 
 // Arc-length parametrisation keeps the speed uniform on long sweeping bends
 // and narrow chicanes. Only build the dense lookup table for the current map.

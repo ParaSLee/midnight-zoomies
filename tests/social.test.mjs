@@ -90,25 +90,24 @@ test('A jump or a timely sprint evades a counter. An inert black cat stops to wa
   }
 });
 
-test('A local call triggers a staggered chorus, hiss, floor stamp and chatter without a recursive echo', () => {
+test('Nearby cats turn, offer a paw and stamp at different times without answering a call', () => {
   const { g, p, run, log } = setup();
   g.tap('meow');
   run(0.55);
-  assert.equal(log('answer').length, 1);
-  assert.equal(log('chorus')[0].count, 2);
-  assert.equal(log('chorus')[0].p, p);
+  assert.equal(log('meow').length, 1);
+  const listening = g.cats.filter((c) => c.response?.kind === 'alert');
+  assert.equal(listening.length, 2);
+  assert.notEqual(listening[0].response.age, listening[1].response.age);
   assert.ok(g.cats[2].act.arch > 0.745);
   run(0.36);
-  assert.equal(log('answer').length, 2);
   assert.equal(g.cats[1].listen, 0);
-  assert.ok(g.cats[2].act.jaw > 0.35);
+  assert.equal(g.cats[2].act.jaw, 0);
   run(0.88);
   assert.equal(log('stamp').length, 2);
-  assert.equal(log('chew').length, 2);
-  assert.equal(log('huff').length, 2);
   assert.equal(callCompanions(g, p), 0);
+  assert.equal(log('voice').length, 0);
   run(3);
-  assert.equal(log('answer').length, 2);
+  assert.equal(log('meow').length, 1);
   assert.equal(g.owner.mode, 'asleep');
 });
 
@@ -197,11 +196,12 @@ test('Race paw and call work in motion. Finished runners no longer react', () =>
   q.guard = 0;
   g.tap('meow');
   run(1.1);
-  assert.ok(log('answer').length > 0);
-  assert.ok(log('answer').every((e) => e.p !== q));
+  assert.equal(log('meow').length, 1);
+  assert.ok(g.cats.some((c) => c !== p && c !== q && c.response?.kind === 'alert'));
+  assert.notEqual(q.response?.kind, 'alert');
 });
 
-test('A cat that raises a paw during its answer can high-five once, on every map and coat', () => {
+test('A cat that raises a paw when listening can high-five once, on every map and coat', () => {
   for (let map = 0; map < 4; map++)
     for (let id = 0; id < coats.length; id++) {
       const { g, p, run, log } = setup(id, map);

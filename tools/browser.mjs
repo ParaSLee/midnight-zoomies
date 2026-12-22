@@ -8,10 +8,23 @@ import { tmpdir } from 'node:os';
 // browser to exit. Closing a whole process with live peers can stall on macOS.
 export async function closeBrowser(browser) {
   try {
-    await Promise.all(browser.contexts().map((context) => context.close()));
+    const contexts = browser.contexts();
+    await Promise.all(contexts.flatMap((context) => context.pages()).map((page) => page.close()));
+    await Promise.all(
+      contexts.filter((context) => browser.contexts().includes(context)).map((context) => context.close())
+    );
   } finally {
     await browser.close();
   }
+}
+
+export function launchChrome(args = []) {
+  return chromium.launch({
+    executablePath: process.env.CHROME_TEST_BIN,
+    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    headless: true,
+    args: ['--disable-backgrounding-occluded-windows', ...args],
+  });
 }
 
 export async function launchFirefox() {
@@ -58,11 +71,7 @@ export async function open({
       ? await launchFirefox()
       : engine === 'webkit'
         ? await webkit.launch({ headless: true })
-        : await chromium.launch({
-            channel: process.env.BROWSER_CHANNEL || 'chrome',
-            headless: true,
-            args: ['--autoplay-policy=no-user-gesture-required', '--disable-backgrounding-occluded-windows'],
-          });
+        : await launchChrome(['--autoplay-policy=no-user-gesture-required']);
   const page = await browser.newPage({
     viewport: { width: w, height: h },
     deviceScaleFactor: dpr,

@@ -1,19 +1,16 @@
+import { listen, resetSound, heard } from './hearing.mjs';
 import test from 'node:test';
+import { rateFor } from '../src/voices.js';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
-import { chromium, webkit } from 'playwright-core';
+import { webkit } from 'playwright-core';
 import decode from 'jsqr';
 import { createLan } from '../tools/lan.mjs';
-import { closeBrowser, launchFirefox } from '../tools/browser.mjs';
+import { launchChrome, closeBrowser, launchFirefox } from '../tools/browser.mjs';
 
 const engine = process.env.BROWSER_ENGINE || 'chrome';
-const chrome = () =>
-  chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    args: ['--disable-backgrounding-occluded-windows'],
-  });
 const launch = (name = engine) =>
-  name === 'webkit' ? webkit.launch() : name === 'firefox' ? launchFirefox() : chrome();
+  name === 'webkit' ? webkit.launch() : name === 'firefox' ? launchFirefox() : launchChrome();
 const peerEngine = process.env.RTC_ENGINE || 'chrome';
 const label = (cmd) => '[data-cmd="' + cmd + '"]:visible';
 const click = (page, cmd) => page.locator(label(cmd)).first().click();
@@ -40,7 +37,8 @@ const browserPage = async (browser, errors, mobile = false, landscape = false) =
         : { width: 390, height: 844 }
       : { width: 1280, height: 720 },
   });
-  page.setDefaultTimeout(12500);
+  await listen(page);
+  page.setDefaultTimeout(21000);
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
     if (m.type() === 'error' || m.text().includes('Invalid room message'))
@@ -49,7 +47,7 @@ const browserPage = async (browser, errors, mobile = false, landscape = false) =
   return page;
 };
 async function readQr(page) {
-  const text = await page.inputValue('#netOut');
+  const text = (await page.locator('#netOut').count()) ? await page.inputValue('#netOut') : null;
   await page.waitForFunction(() => document.getElementById('netQr')?.width > 320);
   const pixels = await page.evaluate(() => {
     const c = document.getElementById('netQr'),
@@ -62,20 +60,28 @@ async function readQr(page) {
   const raw = new Uint8ClampedArray(pixels.pixels.length * 4).fill(255);
   for (let i = 0; i < pixels.pixels.length; i++) if (pixels.pixels[i] === '1') raw.fill(0, i * 4, i * 4 + 3);
   const qr = decode(raw, pixels.side, pixels.side).data;
-  assert.ok(qr === text, 'Rendered QR must decode to exactly the same text');
-  return text;
+  if (text) assert.equal(qr, text, 'Invitation and link must agree');
+  else
+    assert.equal(
+      qr.split('#room=')[1],
+      await page.innerText('.netRoomID b'),
+      'A lobby QR can be used immediately'
+    );
+  return qr;
 }
 test(
   'LAN release: four independent clients, brawl, touch, reload, exploration, race and rematch',
   { timeout: 134000 },
   async (t) => {
     await mkdir('.shots', { recursive: true });
-    const lan = await createLan({ port: 0, host: '127.0.0.1' });
-    t.after(lan.stop);
+    const lan = await createLan({ port: 0, host: '127.0.0.1', root: process.env.LAN_ROOT || '.shots/site' });
     const browser = await launch();
     const errors = [],
       pages = [];
-    t.after(() => closeBrowser(browser));
+    t.after(async () => {
+      await Promise.allSettled(pages.map((p) => p.close()));
+      await Promise.all([lan.stop(), closeBrowser(browser)]);
+    });
     try {
       for (let i = 0; i < 4; i++) {
         const other = engine === 'mixed' && (i === 1 || i === 2);
@@ -91,11 +97,14 @@ test(
       await click(a, 'net-create');
       await lobby(a, 1);
       assert.ok(await a.isDisabled(label('net-start')));
+      const original = await readQr(a);
+      assert.equal(original.slice(0, -6), url + '#room=');
       await click(a, 'net-share');
       await click(a, 'net-lite');
       const invite = await readQr(a);
       assert.match(invite, /#room=\d{6}$/);
       assert.equal(invite.split('#')[0], url + 'lite.html');
+      assert.equal(original.slice(-6), invite.slice(-6));
       await click(a, 'net-back');
       await Promise.all([watch(b, invite), watch(c, url + 'lite.html'), watch(d, invite)]);
       await click(c, 'net');
@@ -110,6 +119,9 @@ test(
       assert.equal(new Set(assigned).size, 4);
       assert.equal(assigned[0], '墨宝');
       assert.equal(assigned[1], '花卷');
+      // Link-only guests have not tapped yet. The browser requires one
+      // gesture to enable Web Audio, so let everyone confirm their coat.
+      for (const p of pages) await p.locator('.netChoose [aria-pressed="true"]').click();
       await click(a, 'net-map');
       await d.getByText('日式住宅', { exact: true }).last().waitFor();
       await a.waitForTimeout(320);
@@ -133,14 +145,23 @@ test(
       );
       const seat = await Promise.all(pages.map((p) => p.locator('#valhp').textContent()));
       assert.equal(seat.filter((val) => Number(val) < 100).length, 1);
-      await b.locator('[data-press="chatter"]').tap();
-      await Promise.all(
-        pages.map((p) =>
-          p.waitForFunction(() =>
-            [...document.querySelectorAll('.catLine')].some((b) => b.textContent.includes('内个'))
-          )
-        )
+      await Promise.all(pages.map(resetSound));
+      // The host is the only guaranteed unhurt cat on this tick.
+      await a.keyboard.press('f');
+      // A victim's (asynchronously downloaded) hiss can still arrive
+      // after clearing the probes. Identify this specific caller by pitch.
+      const calls = await Promise.all(
+        pages.map(async (p) => {
+          const rate = rateFor(4, { group: 'roll' });
+          await p.waitForFunction(
+            (rate) => window.heard.some((e) => Math.abs(e.rate - rate) < 0.00001),
+            rate
+          );
+          return p.evaluate((rate) => window.heard.find((e) => Math.abs(e.rate - rate) < 0.00001), rate);
+        })
       );
+      assert.equal(new Set(calls.map((c) => c.offset + ':' + c.len)).size, 1);
+      for (const p of pages) assert.equal(await p.locator('.catLine').count(), 0);
       await shot(a, 'brawl');
       await shot(b, 'brawl-phone');
       await click(a, 'pause');
@@ -149,12 +170,14 @@ test(
       await click(a, 'net-mode-free');
       await click(a, 'net-start');
       await Promise.all(pages.map(ready));
+      // A struck cat hisses automatically and cannot interrupt that recording.
+      await resetSound(a);
+      await b.locator('[data-press="meow"]').tap();
+      await heard(a);
       await a.keyboard.press('e');
       await Promise.all(
         pages.map((p) => p.waitForFunction(() => Number(document.querySelector('#ns')?.textContent) >= 55))
       );
-      await b.locator('[data-press="meow"]').tap();
-      await a.waitForFunction(() => document.querySelectorAll('.catLine').length > 0);
       await a.waitForTimeout(470);
       await shot(a, 'cats');
       await shot(b, 'meow');
@@ -213,7 +236,12 @@ test(
       assert.equal(lan.rooms.size, 0);
       assert.deepEqual(errors, []);
     } catch (e) {
-      console.error('Room test errors', errors);
+      console.error(
+        'Room test errors',
+        e.message,
+        errors,
+        await Promise.all(pages.map((p) => p.evaluate(() => window.heard.length).catch(() => -1)))
+      );
       for (const [i, p] of pages.entries()) await shot(p, 'failure-' + i).catch(() => {});
       throw e;
     }
@@ -226,34 +254,32 @@ test(
   'Standalone site: QR, WebRTC and two independent browsers (Chrome and ' + peerEngine + ')',
   { timeout: 158000 },
   async (t) => {
-    const aBrowser = await chrome();
-    t.after(() => closeBrowser(aBrowser));
+    const aBrowser = await launchChrome();
+
     const bBrowser = await launch(peerEngine);
-    t.after(() => closeBrowser(bBrowser));
+    t.after(async () => {
+      await Promise.all([a.close(), b.close()]);
+      await Promise.all([closeBrowser(aBrowser), closeBrowser(bBrowser)]);
+    });
     const errors = [];
     const a = await browserPage(aBrowser, errors),
       b = await browserPage(bBrowser, errors, true);
-    const url = 'http://127.0.0.1:4139/lite.html';
-    const release = await readFile('lite.html');
-    for (const p of [a, b])
-      await p.route(url, (r) =>
-        r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: release })
-      );
+    const url = new URL('lite.html', process.env.ROOM_SITE || 'https://release.local/midnight-zoomies/').href;
+    if (!process.env.ROOM_SITE) {
+      const release = await readFile('lite.html');
+      for (const p of [a, b])
+        await p.route(url, (r) =>
+          r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: release })
+        );
+    }
     await watch(a, url);
     await click(a, 'skin-4');
     await click(a, 'net');
     await click(a, 'net-create');
-    await click(a, 'net-invite');
+    await lobby(a, 1);
     const invite = await readQr(a);
-    assert.ok(invite.startsWith(url + '#MZ3Q1.'));
+    assert.equal(invite.slice(0, -6), url + '#room=');
     await watch(b, invite);
-    assert.equal(await b.inputValue('#netIn'), invite.split('#')[1]);
-    assert.equal(b.url(), url);
-    await click(b, 'net-accept');
-    const answer = await readQr(b);
-    assert.ok(answer.startsWith('MZ3A1.'));
-    await a.fill('#netIn', answer);
-    await click(a, 'net-reply');
     await Promise.all([lobby(a, 2), lobby(b, 2)]);
     await click(b, 'net-cat-5');
     await a.waitForSelector('[data-cmd="net-cat-5"]:disabled');
@@ -290,10 +316,12 @@ test(
     await click(a, 'net-start');
     await ready(a);
     await ready(b);
+    // A struck cat hisses automatically and cannot interrupt that recording.
+    await resetSound(a);
+    await b.locator('[data-press="meow"]').tap();
+    await heard(a);
     await a.keyboard.press('e');
     await b.waitForFunction(() => Number(document.getElementById('ns').textContent) > 0);
-    await b.locator('[data-press="meow"]').tap();
-    await a.waitForFunction(() => document.querySelectorAll('.catLine').length > 0);
     await click(a, 'pause');
     await b.getByText('房主暂停了游戏').waitFor();
     await click(a, 'net-room');
@@ -305,14 +333,14 @@ test(
 );
 
 test(
-  'Direct room: reuse a lobby, issue three distinct invitations and connect 3D with top view',
+  'Direct room: reuse a lobby, join three guests with one QR or room number and connect 3D with top view',
   { timeout: 95000 },
   async (t) => {
     const root = 'http://127.0.0.1:4140/';
     const source = await readFile('index.html'),
       lite = await readFile('lite.html');
-    const browser = await chrome(),
-      clients = await chrome(),
+    const browser = await launchChrome(),
+      clients = await launchChrome(),
       errors = [];
     t.after(() => closeBrowser(browser));
     t.after(() => closeBrowser(clients));
@@ -332,42 +360,47 @@ test(
     await click(host, 'skin-4');
     await click(host, 'net');
     await click(host, 'net-create');
-    await click(host, 'net-invite');
-    await host.locator('#netQr').waitFor();
-    await click(host, 'net-back');
     await lobby(host, 1);
+    await host.waitForFunction(() => document.querySelector('#netQr')?.width > 320);
+    await shot(host, 'open');
+    await click(host, 'net-share');
+    await click(host, 'net-lite');
+    const invite = await readQr(host);
+    assert.equal(invite.slice(0, -6), root + 'lite.html#room=');
+    assert.match(invite.slice(-6), /^\d{6}$/);
     for (let n = 1; n <= 3; n++) {
       const guest = await openPeer();
       pages.push(guest);
-      await click(host, 'net-invite');
-      await host.locator('#netOut').waitFor();
-      if (n === 1) await click(host, 'net-lite');
-      // A friend may change coats while an invitation is being scanned.
-      if (n === 2) await click(pages[1], 'net-cat-5');
-      const invite = await readQr(host);
-      assert.ok(invite.startsWith(root + 'lite.html#MZ3Q' + n + '.'));
-      await watch(guest, invite);
-      await click(guest, 'net-accept');
-      const answer = await readQr(guest);
-      await host.fill('#netIn', answer);
-      await click(host, 'net-reply');
+      if (n === 2) {
+        await click(pages[1], 'net-cat-5');
+        await watch(guest, root + 'lite.html');
+        await click(guest, 'net');
+        await click(guest, 'net-join');
+        await guest.fill('#netIn', invite.slice(-6));
+        await guest.press('#netIn', 'Enter');
+      } else await watch(guest, invite);
       await Promise.all(pages.map((p) => lobby(p, n + 1)));
       if (n === 1) await click(host, 'net-mode-duel');
       if (n === 2) assert.equal(await host.getAttribute(label('net-mode-battle'), 'aria-pressed'), 'true');
     }
     await host.waitForSelector('[data-cmd="net-cat-5"]:disabled');
-    assert.equal(await host.locator(label('net-invite')).count(), 0);
+    assert.equal(await host.locator(label('net-share')).count(), 0);
+    const extra = await openPeer();
+    await watch(extra, invite);
+    await extra.getByText(/房间已满/).waitFor();
+    await extra.close();
     await click(host, 'net-start');
     await Promise.all(pages.map(ready));
+    await resetSound(host);
     await pages[3].locator('[data-press="meow"]').tap();
-    await host.locator('.catLine').first().waitFor();
+    await heard(host);
     await host.waitForFunction(() => document.querySelectorAll('.foe').length === 3);
     await click(host, 'pause');
     await click(host, 'net-room');
     await Promise.all(pages.map((p) => lobby(p, 4)));
     await click(pages[2], 'net-leave');
     await lobby(host, 3);
-    assert.ok(await host.locator(label('net-invite')).isVisible());
+    assert.ok(await host.locator(label('net-share')).first().isVisible());
     await click(host, 'net-leave');
     for (const guest of [pages[1], pages[3]]) await guest.locator('.net-entry').waitFor();
     assert.deepEqual(errors, []);

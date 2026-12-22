@@ -2,7 +2,7 @@ import { angleDiff, clamp, sin, cos, dist, step, PI } from './math.js';
 import { pawAt, swipeDuration } from './gait.js';
 import { aimPaw, openPath, push, swept } from './impact.js';
 import { visible } from './navigation.js';
-import { hit, tense } from './battle.js';
+import { hit, tense, clashPaws } from './battle.js';
 import { speak } from './voices.js';
 
 // Timings are measured by the simulation, including during replays and when
@@ -67,13 +67,9 @@ export function callCompanions(game, caller) {
   for (let i = 0; i < listeners.length; i++) {
     const { c, d } = listeners[i];
     const delay = 0.02 + 0.036 * d + i * 0.158;
-    react(c, 'wu', caller, free ? 2.17 : 1.61, delay);
+    react(c, 'alert', caller, free ? 2.17 : 1.61, delay);
     c.chatCD = delay + (free ? 2.74 : 2.13);
     if (!free) c.wobble = Math.max(c.wobble, 0.428);
-  }
-  if (listeners.length) {
-    caller.chorus = listeners.length;
-    game.event('chorus', { p: caller, count: listeners.length });
   }
   return listeners.length;
 }
@@ -113,8 +109,8 @@ export function catSlap(game, c, q, p) {
     skin: q.id,
     counter: !!c.counter,
   });
-  if (c.counter) speak(game, c, 'back', 'voice', {}, 1, !c.human);
-  speak(game, q, ['oops', 'why', 'cat19', 'brawl', 'mad', 'cat9'][(q.id + c.claws) % 6]);
+  if (!q.out && !q.heldCall && !game.cats.some((b) => b !== q && b.speak > 0))
+    speak(game, q, q.hp < 30 ? 'snarl' : 'hiss');
   if (game.field || q.out) return;
   if (c.human) game.award(55, game.mode === 'race' ? '抢位' : '猫猫拳', q, true, c);
   if (q.human) {
@@ -132,7 +128,7 @@ export function offering(c, accepting = false) {
   return (
     !c.human &&
     !c.swipe &&
-    (c.act.groom > 0.381 || (c.response?.kind === 'wu' && c.act.offer > (accepting ? 0.06 : 0.79)))
+    (c.act.groom > 0.381 || (c.response?.kind === 'alert' && c.act.offer > (accepting ? 0.06 : 0.79)))
   );
 }
 
@@ -208,24 +204,7 @@ export function resolvePaws(game) {
     if (swept(a.pad, paw1, paw2, paw2.x - b.pad.x, paw2.y - b.pad.y, paw2.z - b.pad.z) > 0.078 ** 2) continue;
     if (!openPath(paw1, paw2, 0.009)) continue;
     if (game.field) {
-      // Two real pad contacts within the same wind-up block both attacks.
-      // There is no first-seat advantage, including over a LAN connection.
-      for (const [c, q] of [
-        [a, b],
-        [b, a],
-      ]) {
-        c.struck = true;
-        c.guard = 0.29;
-        c.clash = 0.354;
-        c.strikeLock = 0.063;
-        c.flurry = c.comboHits = c.chainCD = 0;
-        c.attackCD = 0.41;
-        tense(c, 17, 19);
-        push(c, c.x - q.x, c.z - q.z, 2.1, 1.44);
-      }
-      game.event('clash', { p: a, other: b.i });
-      speak(game, a, 'wait');
-      speak(game, b, 'why');
+      clashPaws(game, a, b);
       continue;
     }
     for (const [c, q] of [
@@ -243,8 +222,7 @@ export function resolvePaws(game) {
       push(c, c.x - q.x, c.z - q.z, 0.59, 0.71);
     }
     game.event('clap', { p: a, other: b.i });
-    speak(game, a, 'peace', 'voice', {}, 1.06, !a.human);
-    speak(game, b, 'deal', 'voice', {}, 1, true);
+    speak(game, b, 'trill');
     const human = a.human ? a : b.human ? b : null;
     if (human) game.award(86, '默契击掌', human, true, human);
   }
@@ -265,7 +243,7 @@ export function catBump(game, a, b, speed, nx, nz) {
       c.socialCD = 2.8;
     }
     game.event('spring', { p: a, other: b.i });
-    speak(game, a, 'launch');
+    speak(game, a, 'snarl');
   } else if (speed > 0.11) {
     const victim = a.human ? b : a,
       friend = victim === a ? b : a;
@@ -298,19 +276,7 @@ export function touched(game, c, kind, nx, nz, speed) {
       game.mode === 'race' ? 0 : catchHand ? 1.83 : 1.39
     );
   }
-  speak(
-    game,
-    c,
-    soft
-      ? 'cat52'
-      : kind === 'caught'
-        ? 'please'
-        : kind === 'foot'
-          ? 'ouch'
-          : kind === 'hand'
-            ? 'why'
-            : 'cat20'
-  );
+  speak(game, c, soft ? 'purr' : kind === 'foot' ? 'hiss' : 'snarl');
   game.event('touch', { p: c, kind: calm && kind !== 'perch' ? 'rub' : kind, skin: c.id, soft });
 }
 
@@ -332,44 +298,17 @@ export function socialTick(game, c, dt) {
       const gap = dist(c, other);
       const sign = sin(angleDiff(c.angle, facing(c, other))) > 0 ? 1 : -1;
       const mild = c.human || !free;
-      if (r.kind === 'wu') {
-        // A freeze, ears back, the long falling "lao-wu", hiss and an
-        // involuntary little burst of jaw chatter. Replies never call again.
+      if (r.kind === 'alert') {
+        // Turn towards the noise, pin the ears, then offer a paw or hop sideways.
         const u = t * (free ? 1 : 1.35);
         const arc = beat(u, 0.073, 0.43, 1.51, 2.156);
         a.arch = arc * (mild ? 0.58 : 1);
         a.pin = beat(u, 0.018, 0.194, 1.71, 2.126);
         a.twist = (mild ? 0.47 : 0.11) * sign * arc;
-        a.jaw =
-          beat(u, 0.46, 0.642, 0.93, 1.108) * (0.87 + 0.13 * sin(u * 18)) +
-          0.94 * beat(u, 1.116, 1.17, 1.32, 1.4) +
-          (0.3 + 0.28 * cos((u - 1.48) * 42)) * beat(u, 1.399, 1.49, 1.94, 2.062);
-        if (u >= 0.481 && r.stage === 0) {
-          r.stage++;
-          const choice = ['wu', 'where', 'quiet', 'wu'][c.replyIndex++ % 4];
-          speak(game, c, choice, 'answer', { source: r.target }, free ? 1.02 : 1.36);
-        }
-        if (u >= 1.122 && r.stage === 1) {
-          r.stage++;
-          speak(game, c, 'cat' + (44 + (c.id % 4)), 'huff', {}, 1.36);
-        }
-        if (u >= 1.41 && r.stage === 2) {
-          r.stage++;
-          if (!c.commandLock)
-            speak(
-              game,
-              c,
-              ['nei', 'chatter', 'pair', 'nei'][(c.replyIndex - 1) % 4],
-              'chew',
-              {},
-              free ? 1.07 : 1.16,
-              true
-            );
-        }
         if (!mild) {
           if (other.human && c.ground) a.offer = beat(u, 0.412, 0.648, 1.405, 1.724) * step(0.92, 0.729, gap);
           a.stamp = beat(u, 0.894, 1.054, 1.081, 1.198);
-          if (u >= 1.199 && r.stage < 4 && !r.stamped && c.ground) {
+          if (u >= 1.199 && !r.stamped && c.ground) {
             r.stamped = true;
             game.event('stamp', { p: c });
             if (gap > 0.72 && near(c, other, 2.31)) push(c, other.x - c.x, other.z - c.z, 1.68);
@@ -403,7 +342,6 @@ export function socialTick(game, c, dt) {
           if (t > 0.43 && !r.washed) {
             r.washed = true;
             game.event('groom', { p: c });
-            speak(game, c, c.id === 4 ? 'rare' : 'wash');
           }
         }
         if (

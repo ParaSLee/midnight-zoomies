@@ -11,7 +11,7 @@
 
 ## 猫咪互动
 
-叫阵的停顿、转头和接话参考了 [「老吴」底层代码](https://www.bilibili.com/video/BV1WNJy6jEG2/) 和 [两只猫贴脸对峙](https://www.bilibili.com/video/BV1ZwLR6WE89/)。跺爪和舔爪后回击的节奏参考了 [老吴撼地掌](https://www.bilibili.com/video/BV1i8bk69ERr/) 和 [舔着舔着就打起来了](https://www.bilibili.com/video/BV1Ru411z7QQ/)。动作由游戏骨骼驱动，语音和口型由下方离线音库驱动，未使用这些视频的画面或录音。
+对峙时的停顿和转头参考了 [「老吴」底层代码](https://www.bilibili.com/video/BV1WNJy6jEG2/) 和 [两只猫贴脸对峙](https://www.bilibili.com/video/BV1ZwLR6WE89/)。跺爪和舔爪后回击的节奏参考了 [老吴撼地掌](https://www.bilibili.com/video/BV1i8bk69ERr/) 和 [舔着舔着就打起来了](https://www.bilibili.com/video/BV1Ru411z7QQ/)。动作由游戏骨骼驱动，语音和口型由下方离线音库驱动，未使用这些视频的画面或录音。
 
 新版本把近距离对峙做成攻防选择。对掌和连拍的节奏参考了 [B 站的猫咪对峙](https://www.bilibili.com/video/BV1aS421X7d7/)，重击时只让交手双方短暂停顿，参考了 [樱井政博关于打击停顿的讲解](https://www.youtube.com/watch?v=OdVkEOzdCPw)。短局对战与自由探索分别参考了 [Boomerang Fu](https://www.boomerangfu.com/) 和 [Catlateral Damage: Remeowstered](https://store.steampowered.com/app/1237730/) 的玩法介绍。巡回赛的绝招组合参考了 [Supergiant 关于技能组合的开发说明](https://www.supergiantgames.com/blog/get-pumped-for-the-beefy-update/)。各场地和绝招由本项目设计。
 
@@ -57,18 +57,18 @@
 
 ## 声音
 
-### 猫语库
+### 猫声录音
 
-[制作脚本](./tools/assets/voices.py)为每只猫合成 42 段中文台词，六套共 252 段。不同角色使用不同的发声人、共振峰和音高曲线，并混入少量真猫喉音。离线合成使用 [Kokoro-82M v1.1 中文模型](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)（模型页标注 Apache 2.0）和 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)。游戏分发的是合成后的声音，不包含语音模型和运行时。台词由本项目编写，没有采样短视频音轨。
+角色的叫声全部来自真猫录音。参考[猫咪对峙时的长音和急促收尾](https://www.bilibili.com/video/BV1ftT96MEmP/)、[后腿蹬踢](https://www.bilibili.com/video/BV1zDC4zNEEW/)及[站立拍击](https://www.bilibili.com/video/BV1Df4y1D7UX/)来设计声响节奏与姿态。参考视频的音轨、图像和人物均未打入游戏。
 
-另有 54 段真猫录音切片供六只猫共享。以下是本次使用的 39 份 BigSoundBank 原录音，录音者为 Joseph SARDIN，来源页标注 CC0。编号对应素材制作脚本，1887 用于中文台词的喉音层。
+六只猫共用 96 段叫声。下列 40 份 BigSoundBank 原录音由 Joseph SARDIN 录制，来源页标注 CC0。编号与[音频制作脚本](./tools/assets/voices.py)一致。
 
-- 猫叫和呼噜来自 [0098](https://bigsoundbank.com/small-mewing-of-a-cat-s0098.html)、[0372](https://bigsoundbank.com/mewing-kitten-2-months-s0372.html)、[0390](https://bigsoundbank.com/mewing-kitten-3-weeks-s0390.html)、[0494](https://bigsoundbank.com/little-meow-of-a-cat-s0494.html)、[0658](https://bigsoundbank.com/cat-complaining-s0658.html)、[0903](https://bigsoundbank.com/meow-s0903.html)、[0981](https://bigsoundbank.com/cat-purring-2-s0981.html)。
+- 猫叫和呼噜来自 [0098](https://bigsoundbank.com/small-mewing-of-a-cat-s0098.html)、[0372](https://bigsoundbank.com/mewing-kitten-2-months-s0372.html)、[0390](https://bigsoundbank.com/mewing-kitten-3-weeks-s0390.html)、[0494](https://bigsoundbank.com/little-meow-of-a-cat-s0494.html)、[0658](https://bigsoundbank.com/cat-complaining-s0658.html)、[0817](https://bigsoundbank.com/two-cats-fighting-s0817.html)、[0903](https://bigsoundbank.com/meow-s0903.html)、[0981](https://bigsoundbank.com/cat-purring-2-s0981.html)。
 - 连续短叫来自 [1472](https://bigsoundbank.com/little-meow-of-a-cat-2-s1472.html)、[1473](https://bigsoundbank.com/little-meow-of-a-cat-3-s1473.html)、[1474](https://bigsoundbank.com/little-meow-of-a-cat-4-s1474.html)、[1475](https://bigsoundbank.com/little-meow-of-a-cat-5-s1475.html)、[1476](https://bigsoundbank.com/little-meow-of-a-cat-6-s1476.html)、[1477](https://bigsoundbank.com/little-meow-of-a-cat-7-s1477.html)、[1478](https://bigsoundbank.com/little-meow-of-a-cat-8-s1478.html)、[1479](https://bigsoundbank.com/little-meow-of-a-cat-9-s1479.html)、[1480](https://bigsoundbank.com/little-meow-of-a-cat-10-s1480.html)、[1481](https://bigsoundbank.com/little-meow-of-a-cat-11-s1481.html)。
 - 哈气和低吼来自 [1881](https://bigsoundbank.com/cat-roar-1-s1881.html)、[1882](https://bigsoundbank.com/cat-roar-2-s1882.html)、[1883](https://bigsoundbank.com/cat-roar-3-s1883.html)、[1884](https://bigsoundbank.com/cat-roar-4-s1884.html)、[1885](https://bigsoundbank.com/growling-cat-1-s1885.html)、[1886](https://bigsoundbank.com/growling-cat-2-s1886.html)、[1887](https://bigsoundbank.com/growling-cat-3-s1887.html)、[1888](https://bigsoundbank.com/growling-cat-4-s1888.html)。
 - 颤音和长叫来自 [1889](https://bigsoundbank.com/meow-cat-1-s1889.html)、[1890](https://bigsoundbank.com/meow-cat-2-s1890.html)、[1891](https://bigsoundbank.com/meow-cat-3-s1891.html)、[1892](https://bigsoundbank.com/meow-cat-4-s1892.html)、[1893](https://bigsoundbank.com/meow-cat-5-s1893.html)、[1894](https://bigsoundbank.com/meow-cat-6-s1894.html)、[1895](https://bigsoundbank.com/meow-cat-7-s1895.html)、[1896](https://bigsoundbank.com/meow-cat-8-s1896.html)、[1897](https://bigsoundbank.com/meow-cat-9-s1897.html)、[1898](https://bigsoundbank.com/meow-cat-10-s1898.html)、[1899](https://bigsoundbank.com/meow-cat-11-s1899.html)、[1900](https://bigsoundbank.com/meow-cat-12-s1900.html)、[1901](https://bigsoundbank.com/meow-cat-13-s1901.html)、[1902](https://bigsoundbank.com/meow-cat-14-s1902.html)。
 
-合并的 `voices.mp3` 共 306 段。`voices.js` 按 24 kHz 记录每段的起止位置和口型包络，气泡文字与声音使用同一编号。自然猫叫的字幕为拟声词。擂台配乐由程序按四种节奏实时合成。
+[制作脚本](./tools/assets/voices.py)截取 84 段短叫、幼猫叫、颤音、呼噜、哈气、低吼和对峙声。另 12 段以 0817 的长嚎为基础，通过变速、重排收尾、滤波和交叉淡化表现闭口时断续的鼻音。无中文配音、文字转语音或配套台词。`voices.mp3` 保存单声道 24 kHz 母带，`voices.js` 记录类别、来源、起点、长度与 40 Hz 的口型包络。网页版按独立 MP3 帧切分，离线版读取同一份完整音轨。
 
 ### 环境声与动作音效
 
@@ -94,4 +94,5 @@
 
 - [Three.js](https://github.com/mrdoob/three.js) 用于渲染和矩阵运算，[cannon-es](https://github.com/pmndrs/cannon-es) 用于刚体物理，[fflate](https://github.com/101arrowz/fflate) 用于解压模型。三者的 MIT 许可全文随生成的 `index.html` 和 `lite.html` 分发。
 - 邀请二维码使用 [qrcode](https://github.com/soldair/node-qrcode) 和 [dijkstrajs](https://github.com/tcort/dijkstrajs)，扫码识别使用 [jsQR](https://github.com/cozmo/jsQR)。对应 MIT 与 Apache 2.0 许可随两个 HTML 文件分发。局域网服务使用 [ws](https://github.com/websockets/ws)，其 MIT 许可随开房包中的 `NOTICE.txt` 分发。
+- 网页联机使用 [PeerJS](https://github.com/peers/peerjs)、[PeerServer Cloud](https://peerjs.com/server/cloud) 和 [Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/)。局域网开房包使用本地 WebSocket 服务。浏览器依赖声明随离线页面和网页构建中的 `licenses.txt` 分发。
 - 开发与离线处理使用 esbuild、Playwright、NumPy、sharp、meshoptimizer 和 FFmpeg。工具的源码入口位于 [tools](./tools) 目录。玩游戏无需安装这些工具。

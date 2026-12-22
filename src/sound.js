@@ -1,7 +1,6 @@
 import { scoreStep } from './arena-music.js';
-import { coats } from './coats.js';
 import { Speech } from './speech.js';
-import { clips, rateFor, takeFor } from './voices.js';
+import { clips, rateFor } from './voices.js';
 import { Foley } from './foley.js';
 import { clamp, rng } from './math.js';
 const note = (n) => 440 * 2 ** ((n - 69) / 12);
@@ -17,12 +16,12 @@ export class Sound {
     this.random = rng(17022);
     this.foot = 0;
   }
-  unlock() {
+  unlock(context) {
     if (!this.ctx) {
       const Context = window.AudioContext || window.webkitAudioContext;
       if (!Context) return;
       try {
-        this.ctx = new Context();
+        this.ctx = context || new Context();
       } catch {
         return;
       }
@@ -98,9 +97,11 @@ export class Sound {
     o.start(t, this.random() * 0.6);
     o.stop(t + dur + 0.01);
   }
-  preview(skin, key) {
-    const clip = takeFor(skin, key);
-    if (!this.speech || !clip || !this.s.sound || this.s.muted) return;
+  preview(skin) {
+    if (!this.speech || !this.s.sound || this.s.muted || this.speech.active.has(-1)) return;
+    const meows = clips.filter((c) => c.group === 'meow');
+    const clip = meows[(skin + (this.previewIndex ?? 0)) % meows.length];
+    this.previewIndex = (this.previewIndex ?? 0) + 1;
     this.speech.play({ line: clip.id, rate: rateFor(skin, clip) }, this.effects, 0.926, true);
   }
   chime(sequence, amp = 0.13, delay = 0.104) {
@@ -144,7 +145,6 @@ export class Sound {
       case 'go':
         this.chime([76, 79, 83], 0.22, 0.065);
         this.noise(636, 0.39, 0.16, 0.42, 0, 2310);
-        if (f.game?.mode !== 'battle') f.play('chirrup', 0.363, 1.41);
         break;
       case 'whistle':
         this.tone(1931, 0.21, volume * 0.058, 'sine', 0, 2261, out);
@@ -188,11 +188,34 @@ export class Sound {
         this.tone(871, 0.132, volume * 0.16, 'triangle', 0.014, 986, out);
         this.tone(1306, 0.167, volume * 0.147, 'triangle', 0.078, 1522, out);
         break;
-      case 'slap':
-        this.noise(1831, 0.097, volume * 0.47, 1.17, 0, 611, out);
-        this.tone(346, 0.123, volume * 0.28, 'sine', 0.001, 91, out);
-        this.tone(531 * coats[e.skin].voice, 0.164, volume * 0.171, 'triangle', 0.045, 863, out);
+      case 'slap': {
+        // Pads striking fur: short rub, then the weight of the body.
+        // Keep it well below the voice, with no pitched imitation of a cry.
+        const kick = e.kind === 'kick';
+        const heavy = e.kind === 'pounce' || (kick && e.count === 3);
+        const bright = e.kind === 'box';
+        const weight = heavy ? 1.22 : kick ? 0.76 : 1;
+        this.noise(
+          bright ? 2570 : kick ? 1380 : 1860,
+          heavy ? 0.144 : 0.084,
+          volume * (bright ? 0.41 : 0.35) * weight,
+          1.18,
+          0,
+          bright ? 720 : 392,
+          out
+        );
+        this.tone(
+          heavy ? 176 : kick ? 225 : bright ? 363 : 308,
+          heavy ? 0.154 : 0.093,
+          volume * 0.29 * weight,
+          'sine',
+          0.002,
+          heavy ? 53 : 91,
+          out
+        );
+        if (bright || kick || heavy) this.noise(1058, 0.067, volume * 0.17, 0.82, 0.019, 235, out);
         break;
+      }
       case 'stamp':
         for (const delay of [0, 0.037]) {
           this.noise(619, 0.143, volume * 0.275, 1.6, delay, 231, out);
@@ -200,7 +223,8 @@ export class Sound {
         }
         break;
       case 'spring':
-        this.tone(172, 0.219, volume * 0.173, 'triangle', 0, 602, out);
+        this.noise(993, 0.169, volume * 0.146, 0.72, 0, 264, out);
+        this.tone(121, 0.123, volume * 0.12, 'sine', 0.002, 59, out);
         break;
       case 'touch':
         if (e.soft) this.tone(141, 0.417, 0.084 * volume, 'triangle', 0, 81, out);
@@ -250,9 +274,6 @@ export class Sound {
       case 'hit':
         this.tone(149, 0.29, 0.31, 'triangle', 0, 49);
         this.noise(412, 0.213, 0.29, 1.01);
-        break;
-      case 'hiss':
-        this.noise(5500, 0.37, 0.12, 3, 0, 2150);
         break;
       case 'swipe':
         this.noise(1649, 0.19, 0.211 * volume, 0.71, 0, 310, out);
@@ -365,6 +386,7 @@ export class Sound {
       this.paused = game.paused || document.hidden;
       this.levels();
     }
+    if (!this.paused && this.s.sound && !this.s.muted) this.speech.warm(game);
     this.foley.update(game, !this.paused && this.s.sound && !this.s.muted);
     if (!this.s.music || this.paused || this.s.muted) return;
     const c = this.ctx,

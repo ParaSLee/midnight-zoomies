@@ -1,0 +1,25 @@
+#overlay[data-fast-start] {
+  background: radial-gradient(ellipse at 70% 46%, #3c536c, #1c2439 57%, #090c18);
+}
+.entrance {
+  width: min(89vw, 25em);
+  text-align: center;
+}
+#bootStatus {
+  font-size: 0.92em;
+  color: #c3cbe0;
+}
+#load.error {
+  display: flex !important;
+}
+@media (max-aspect-ratio: 103/100) {
+  .starterShot {
+    top: 41.8%;
+    left: 51.2%;
+    width: max(107.2vh, 172.2vw);
+    height: auto;
+    transform: translate(-71.8%, -45.6%);
+    -webkit-mask-image: linear-gradient(transparent, black 15%, black 74%, transparent);
+    mask-image: linear-gradient(transparent, black 15%, black 74%, transparent);
+  }
+}

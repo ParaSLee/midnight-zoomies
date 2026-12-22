@@ -11,7 +11,7 @@ export class Owner {
   constructor(d) {
     this.g = d.g;
     this.root = group(d.g.scene);
-    this.fill = this.g.light(0, -12, 0, 0xffd7af, 0.73, 2.21);
+    this.fill = d.ownerFill;
     this.rig = new Rig(model, 24);
     this.material = this.g.material({
       type: 'ACTOR PERSON',

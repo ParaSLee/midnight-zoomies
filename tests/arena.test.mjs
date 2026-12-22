@@ -240,19 +240,20 @@ test('Arena host validates the mode and lets the third entrant join a brawl inst
     false
   );
   assert.equal(parseRoom({ members, config: { ...config, mode: 'battle' } }, 1).config.mode, 'battle');
-  const held = { meowHeld: true, pawHeld: true, chatterHeld: true, voice: 96, z: 0.322 };
-  const tap = { meow: true, chatter: true, dodge: true, paw: true };
+  const held = { meowHeld: true, pawHeld: true, z: 0.322 };
+  const tap = { meow: true, dodge: true, paw: true };
   const encoded = encodeInput(held, tap);
   const buttons = readInput(encoded, null);
   for (const k of Object.keys({ ...held, ...tap })) assert.equal(buttons[k], held[k] ?? tap[k]);
-  assert.equal(readInput(encodeInput({ voice: 97 }, {})).voice, 0);
+  assert.equal('voice' in buttons, false);
+  assert.equal('chatter' in buttons, false);
 });
 
 test('Rival AI, all meters, arena devices and voice indices round-trip through a dropped-frame recovery', () => {
   for (let map = 0; map < 4; map++) {
     const host = setup('battle', map, [2, 3], 9);
     const guest = setup('battle', map, [2, 3], 9, 1);
-    run(host, 201, { meowHeld: true, pawHeld: true }, { chatterHeld: true, pawHeld: true });
+    run(host, 201, { meowHeld: true, pawHeld: true }, { meowHeld: true, pawHeld: true });
     restore(guest, wire(snapshot(host)));
     assert.equal(guest.player.i, 1);
     assert.deepEqual(
@@ -309,7 +310,7 @@ test('A replay reproduces the players, voices, damage and winner from controls a
       if (j === 165) game.tap('dodge');
       if (j === 276) {
         game.tap('meow');
-        input.voice = 83;
+        input.meowHeld = true;
       }
       tape.record(game, input);
       game.step(dt, input);

@@ -1,3 +1,4 @@
+import { poseMove } from './moves.js';
 import { outingList, beginOuting, requestPlay, interact } from './outing.js';
 import { surfaceAt } from './surfaces.js';
 import { Dynamics } from './rigid.js';
@@ -8,6 +9,7 @@ import {
   prepareFighter,
   createField,
   fightMove,
+  resolveTechniques,
   recoverSwing,
   roundTick,
   temperament,
@@ -16,7 +18,7 @@ import {
   shout,
 } from './battle.js';
 import { lineup } from './coats.js';
-import { initVoice, calls, speak, voicePose } from './voices.js';
+import { initVoice, calls, speak, voicePose, callGroup, watchRival } from './voices.js';
 import {
   callCompanions,
   catSlap,
@@ -84,7 +86,6 @@ const resetTimers = [
   'stun',
   'swipe',
   'speak',
-  'callHold',
   'commandLock',
   'daze',
   'wobble',
@@ -133,7 +134,6 @@ function slot(id, i) {
     napTime: 0,
     attention: 0,
     lift: 0,
-    reply: 0,
     stamina: 100,
     boosting: false,
     elapsed: 0,
@@ -143,7 +143,7 @@ function slot(id, i) {
   for (const key of resetTimers) obj[key] = 0;
   obj.human = i === 0;
   resetSocial(obj);
-  initVoice(obj, mapId * 71 + i * 9);
+  initVoice(obj);
   prepareFighter(obj);
   return obj;
 }
@@ -378,7 +378,6 @@ export class Game {
     this.onEvent({ type, ...data });
     if (!this.outing) return;
     if (type === 'clap' && (data.p.human || this.cats[data.other]?.human)) this.objective('clap');
-    if (type === 'answer' && this.cats[data.source]?.human) this.objective('chorus');
     if (type === 'damage' && this.cats[data.attacker]?.human) this.objective('swat');
   }
   tap(action) {
@@ -531,13 +530,18 @@ export class Game {
     }
     this.tease(target, 0.231, c);
   }
-  meow(c, key = 'wu', repeat = false) {
+  meow(c, repeat = false) {
+    if (c.out || !speak(this, c, callGroup(this, c), 'meow')) return false;
+    c.lastCall = this.time;
     this.addNoise(repeat ? 6 : 14, c);
     shout(this, c, repeat);
     if (this.outing && !repeat) requestPlay(this, c);
-    const n = this.field ? 0 : callCompanions(this, c);
-    speak(this, c, key, 'meow', { challenge: n > 0 }, 1, true);
+    if (!this.field) {
+      const count = callCompanions(this, c);
+      if (count && c.human) this.objective('gather', count);
+    }
     if (this.classic && (!repeat || this.owner.caughtCD <= 0)) this.tease(c, 3.26, c);
+    return true;
   }
   tease(c, r, source = this.player) {
     if (this.noOwner) return;
@@ -788,7 +792,7 @@ export class Game {
     c.nap = damp(c.nap, sleeping ? 1 : 0, sleeping ? 8 : 12, dt);
     c.napTime = sleeping ? c.napTime + dt : 0;
     if (!sleeping) this.action(c, input);
-    else c.heldCall = '';
+    else c.heldCall = false;
     this.stamina(dt, c, input.boost && l > 0 && !sleeping);
     let targetSpeed = sleeping ? 0 : (c.boosting ? 4.32 : 2.31) * Math.min(1, l) * (c.slow > 0 ? 0.34 : 1);
     if (c.daze > 0) targetSpeed *= 0.33;
@@ -1293,7 +1297,7 @@ export class Game {
       if (!win) o.surprise = sin(clamp(this.verdictTime / 1.34) * PI);
       if (!win && this.verdictTime >= 1.288 && this.verdictTime - dt < 1.288) {
         const cat = this.runners.find((cat) => !cat.card.sleepWin);
-        speak(this, cat, 'cat1', 'meow', {}, 1, true);
+        speak(this, cat, 'meow');
       }
       if (this.verdictTime > 2.352) {
         this.phase = 'result';
@@ -1364,6 +1368,7 @@ export class Game {
       }
       socialTick(this, cat, dt);
       bristle(cat);
+      watchRival(this, cat, dt);
       const drive = cat === c ? input : others[cat.i] || {};
       if (cat.human && cat !== c) {
         cat.buttons = drive;
@@ -1374,6 +1379,7 @@ export class Game {
       else if (this.field) fightMove(this, cat, drive, dt);
       else if (!race && cat.human) this.freeMove(dt, cat, drive);
       else if (race || !visit(this, cat, dt)) this.raceMove(dt, cat, drive);
+      if (this.field) poseMove(cat, dt);
       this.physics(dt, cat);
       recoil(cat, dt);
     }
@@ -1381,6 +1387,7 @@ export class Game {
     // have moved. The input order does not decide who can return a slap.
     if (!race && !this.field?.ending) resolvePaws(this);
     for (const cat of this.cats) if (!this.field?.ending && !cat.finish && cat.swipe > 0) this.strike(cat);
+    if (this.field) resolveTechniques(this, dt);
     this.wasKeys = this.runners.some((q) => q.wasKeys);
     if (!this.noOwner) {
       if (this.outing) interact(this, dt);

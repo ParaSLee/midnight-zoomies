@@ -9,7 +9,7 @@ export const skills = [
     name: '大嗓门',
     icon: 'noise',
     color: '#ffb84e',
-    tip: '每喊 3 声，震开 1.6 米内的对手，基础伤害 18。',
+    tip: '每叫 3 声，震开 1.6 米内的对手，基础伤害 18。',
   },
   {
     id: 'stomp',

@@ -21,8 +21,8 @@ const switches = (name, items, current) =>
         `<button class="switch" data-cmd="net-${name}-${k}" aria-pressed="${k === current}">${label}</button>`
     )
     .join('')}</div>`;
-const field = (text, short = false) =>
-  `<input id="netIn" type="text" placeholder="${text}" aria-label="${text}" maxlength="${short ? 6 : 4496}"${short ? ' inputmode="numeric" pattern="[0-9]{6}"' : ''} autocomplete="off" spellcheck="false" autocapitalize="off">`;
+const field =
+  '<input id="netIn" type="text" placeholder="房间号或邀请链接" aria-label="房间号或邀请链接" maxlength="1024" inputmode="numeric" autocomplete="off" spellcheck="false" autocapitalize="off">';
 const codeBox = (label, small = false) => `<div class="netCode${small ? ' netShort' : ''}">
   <button data-cmd="net-enlarge" aria-label="放大二维码"><canvas id="netQr"></canvas></button>
   <div><input aria-label="${label}" id="netOut" readonly>${btn('copy', '复制' + label, 'copy')}</div></div>`;
@@ -75,7 +75,7 @@ export class RoomPanel {
     $('netIn')?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
-        this.party.command(page === 'invite' ? 'net-reply' : 'net-accept');
+        this.party.command('net-accept');
       }
     });
   }
@@ -85,13 +85,6 @@ export class RoomPanel {
     target.hidden = !text;
     target.textContent = text;
     if (text) target.scrollIntoView({ block: 'nearest' });
-  }
-  directError(text) {
-    this.note(text);
-    const box = $('netError');
-    if (!box || this.party.lan) return;
-    box.insertAdjacentHTML('beforeend', link('help', '用电脑开房', 'help'));
-    box.scrollIntoView({ block: 'nearest' });
   }
   async copy() {
     const out = $('netOut');
@@ -114,10 +107,10 @@ export class RoomPanel {
       <p class="netIntro">${icon('wifi')}同一 Wi-Fi · 2–4 人 · 手机和电脑都能玩</p>
       <div class="netWelcome"><div>${face(4)}${face(5)}</div>
         <b>${lan ? '局域网房间' : '网页直连'}</b>
-        <p>${lan ? '创建房间后，让朋友扫码或输入六位房间号。' : '建议双方使用 Chrome。每人一份邀请，加入时回传一次回执。'}</p>
+        <p>${lan ? '创建房间后，让朋友扫码或输入六位房间号。' : '扫码或输入六位房间号。PeerJS 和 Cloudflare STUN 协助联网，游戏数据在设备间直传。'}</p>
       </div>
       <div class="netButtons">${btn('create', '创建房间', 'group', true)}${btn('join', '加入房间', 'next')}</div>
-      ${lan ? '' : link('help', '混用浏览器或直连失败？用电脑开房', 'help')}`
+      ${lan ? '' : link('help', '没有外网？用电脑开房', 'help')}`
     );
     this.note(error);
   }
@@ -126,7 +119,7 @@ export class RoomPanel {
       'help',
       '用电脑开房',
       `
-      <p class="netIntro">${icon('wifi')}在同一 Wi-Fi 下，不用回传回执。</p>
+      <p class="netIntro">${icon('wifi')}在同一 Wi-Fi 下，断网也能一起玩。</p>
       <ol class="netGuide">
         <li>在电脑上<a href="${pack}" download="lan.zip" rel="noopener noreferrer">下载开房包</a>并解压，推荐 <a href="https://nodejs.org/zh-cn/download" target="_blank" rel="noopener noreferrer">Node.js 22</a> 或更新版。</li>
         <li>双击 <code>Start-Mac.command</code> 或 <code>Start-Windows.cmd</code>，保持窗口开启。</li>
@@ -153,7 +146,7 @@ export class RoomPanel {
       (text) => {
         this.stopScan();
         $('netIn').value = text;
-        this.party.command(this.page === 'invite' ? 'net-reply' : 'net-accept');
+        this.party.command('net-accept');
       },
       (why) => {
         this.stopScan();
@@ -161,50 +154,20 @@ export class RoomPanel {
       }
     );
   }
-  join(prefill = '') {
-    const lan = this.party.lan;
+  join() {
+    const scan = !!navigator.mediaDevices?.getUserMedia;
     this.show(
       'join',
       '加入房间',
-      `<p class="netIntro">${lan ? '输入房主屏幕上的六位房间号。' : '只接受你认识的房主发来的邀请。连接后，请把回执发给房主。'}</p>
-      ${field(lan ? '输入六位房间号' : '粘贴邀请链接', lan)}
-      <div class="netButtons">${lan ? '' : btn('scan', '扫码', 'qr')}${btn('accept', lan ? '加入' : '生成回执', 'next', true)}</div>
-      ${lan ? '' : this.scannerBox()}`,
-      lan ? 'LOCAL ROOM' : 'DIRECT PLAY'
+      `<p class="netIntro">连接同一 Wi-Fi，输入房主屏幕上的六位房间号。</p>
+      ${field}
+      <div class="netButtons">${scan ? btn('scan', '扫码', 'qr') : ''}${btn('accept', '加入', 'next', true)}</div>
+      ${scan ? this.scannerBox() : ''}`,
+      this.party.lan ? 'LOCAL ROOM' : 'DIRECT PLAY'
     );
-    $('netIn').value = prefill;
-  }
-  direct(reply = false) {
-    let output = this.party.code;
-    const url = !reply && /^https?:/.test(output) ? new URL(output) : null;
-    const address = url && /\/(?:index\.html|lite\.html)?$/.test(url.pathname);
-    if (address && this.party.liteInvite !== url.pathname.endsWith('/lite.html')) {
-      url.pathname = url.pathname.replace(
-        /\/(?:index\.html|lite\.html)?$/,
-        this.party.liteInvite ? '/lite.html' : '/'
-      );
-      url.searchParams.delete('lite');
-      output = url.href;
-    }
-    this.show(
-      reply ? 'answer' : 'invite',
-      reply ? '把回执给房主' : '邀请一位朋友',
-      `
-      <p class="netIntro">${reply ? '让房主扫这个码，或复制回执发给房主。连接后会自动进入房间。' : '先让朋友扫二维码或打开邀请链接，再收取对方的回执。'}</p>
-      ${codeBox(reply ? '回执' : '邀请')}
-      ${address ? link('lite', this.party.liteInvite ? '换成 3D 版邀请' : '换成轻量版邀请', 'eye') : ''}
-      ${
-        reply
-          ? '<p class="netWait">等待房主确认，请保持此页面开启…</p>'
-          : `<div class="netReply">${field('粘贴朋友的回执码')}${btn('reply', '连接', '', true)}</div>${link('scan', '扫描朋友的回执', 'qr')}${this.scannerBox()}`
-      }`,
-      reply ? '02   /   REPLY' : '01   /   INVITE',
-      output
-    );
+    $('netIn').focus();
   }
   enlarge() {
-    this.previous = this.page;
-    this.prefill = $('netIn')?.value || '';
     this.show(
       'qr',
       '',
@@ -253,12 +216,10 @@ export class RoomPanel {
         busy = !active && r.members.some((m) => m.skin === i);
       return `<button title="${c.name} · ${c.breed}" aria-label="选择${c.name}" aria-pressed="${active}" data-cmd="net-cat-${i}"${busy ? ' disabled' : ''}>${face(i)}${active ? icon('check') : ''}</button>`;
     });
-    const invite = r.lan
-      ? `<div class="netRoomID"><div><small>房间号</small><b>${r.link.code}</b></div>
-      ${link('share', '邀请好友', 'qr')}</div>`
-      : r.host && n < 4
-        ? btn('invite', '邀请好友', 'qr')
-        : '';
+    const invite = `<div class="netRoomID">
+      ${r.host && n < 4 ? '<button data-cmd="net-share" aria-label="放大邀请二维码"><canvas id="netQr"></canvas></button>' : ''}
+      <div><small>房间号</small><b>${r.link.code}</b></div>
+      ${n < 4 ? link('share', '邀请好友', 'qr') : '<small>已满员</small>'}</div>`;
     const venue = maps[map];
     const modes = availableModes(r.members.length);
     const desc = inArena(mode)
@@ -315,14 +276,24 @@ export class RoomPanel {
               )
             : '<span class="netWait">等待房主开局…</span>'
         }</div>`,
-      `${r.lan ? 'LAN' : 'DIRECT'}   /   ${n} OF 4`
+      `${r.lan ? 'LAN' : 'DIRECT'}   /   ${n} OF 4`,
+      this.inviteURL()
     );
     if (r.disconnected) this.note('网络断开，正在重连…');
+    else if (r.signalDown) this.note('正在恢复邀请服务，已加入的好友可继续游戏');
     else if (n < r.members.length) this.note('等待掉线的玩家重新连接…');
+  }
+  inviteURL() {
+    const r = this.party;
+    return (
+      (r.link.bases[r.link.choice] || r.link.base) +
+      (r.liteInvite ? 'lite.html' : '') +
+      '#room=' +
+      r.link.code
+    );
   }
   share() {
     const r = this.party;
-    const pathname = r.liteInvite ? 'lite.html' : '';
     const { bases, choice } = r.link;
     const switchNetwork =
       bases.length > 1 ? link('address', '切换网络地址 ' + (choice + 1) + ' / ' + bases.length, 'wifi') : '';
@@ -334,8 +305,8 @@ export class RoomPanel {
       ${link('lite', r.liteInvite ? '换成 3D 版邀请' : '换成轻量版邀请', 'eye')}
       ${switchNetwork}
       ${btn('back', '回到大厅', 'prev', true)}`,
-      'LAN INVITE',
-      (bases[choice] || r.link.base) + pathname + '#room=' + r.link.code
+      r.lan ? 'LAN INVITE' : 'DIRECT INVITE',
+      this.inviteURL()
     );
     if (!bases.length) this.note('还没有找到 Wi-Fi 地址，连好网络后请重启开房服务。');
   }

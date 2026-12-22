@@ -42,7 +42,7 @@ async function room(t, grace = 2200) {
   };
   return { lan, origin, url, open };
 }
-test('LAN service exposes just two game pages and accepts same-origin sockets', async (t) => {
+test('LAN service exposes only release files and accepts same-origin sockets', async (t) => {
   const { origin, url } = await room(t);
   for (const path of ['/', '/index.html?quality=low', '/lite.html']) {
     const res = await fetch(origin + path);
@@ -54,6 +54,17 @@ test('LAN service exposes just two game pages and accepts same-origin sockets', 
   const head = await fetch(origin + '/lite.html', { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal((await head.arrayBuffer()).byteLength, 0);
+  assert.equal(head.headers.get('content-encoding'), 'gzip');
+  const tag = head.headers.get('etag');
+  assert.ok(tag);
+  const cached = await fetch(origin + '/lite.html', { headers: { 'If-None-Match': tag } });
+  assert.equal(cached.status, 304);
+  const plain = await fetch(origin + '/lite.html', {
+    method: 'HEAD',
+    headers: { 'Accept-Encoding': 'gzip;q=0, identity' },
+  });
+  assert.equal(plain.headers.get('content-encoding'), null);
+  assert.ok(Number(plain.headers.get('content-length')) > Number(head.headers.get('content-length')));
   for (const path of [
     '/.git/config',
     '/package.json',

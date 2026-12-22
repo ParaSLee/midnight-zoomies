@@ -1,16 +1,3 @@
-/* Front door and the audition room */
-.menuTools .tool.voiceDoor {
-  width: auto;
-  padding: 0 0.99em;
-  gap: 0.44em;
-  border-radius: 3em;
-  aspect-ratio: auto;
-  color: #ffdfa0;
-  white-space: nowrap;
-}
-.voiceDoor .icon {
-  width: 1.15em;
-}
 .fightModes,
 .sideModes {
   display: grid;
@@ -55,190 +42,6 @@
 .skinName span {
   white-space: nowrap;
 }
-.sheet.sheet-voices {
-  width: min(92vw, 43em);
-}
-.vRole,
-.vRole > div,
-.vRow,
-.vRole button,
-.vBottom,
-.vGroup,
-.vGrid,
-.vBtns {
-  display: flex;
-}
-.vRole {
-  gap: 0.9em;
-  align-items: center;
-}
-.vRole .avatar {
-  width: 3em;
-  height: 3em;
-  border-radius: 50%;
-  border: 2px solid #ffca60;
-}
-.vRole > div,
-.vBottom {
-  flex-direction: column;
-}
-.vRole span,
-.vBottom p,
-.vTake small {
-  color: #b7c0d5;
-  font-size: 0.84em;
-}
-.vRole button {
-  margin-left: auto;
-  gap: 0.4em;
-}
-.vGroup {
-  margin: 1.25em 0 1em;
-  gap: 0.45em;
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-}
-.vGroup button,
-.vTake {
-  background: #f6e9ff0c;
-  border: 1px solid #f7edff1f;
-  border-radius: 0.72em;
-  min-height: 2.65em;
-  font-weight: 700;
-}
-.vGroup [aria-pressed='true'] {
-  background: #ffd17a;
-  color: #1a1e30;
-}
-.vGrid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-auto-rows: 3.35em;
-  gap: 0.54em;
-  overflow: auto;
-  padding: 0.23em;
-  margin: -0.23em;
-  touch-action: pan-y;
-  max-height: min(16em, 36vh);
-  scrollbar-width: thin;
-}
-.vTake {
-  padding: 0.32em 0.66em;
-  gap: 0.6em;
-  font-size: 0.937em;
-  text-align: left;
-}
-.vTake .icon {
-  width: 1em;
-  color: #ffcf82;
-}
-.vTake small {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  font-weight: 550;
-}
-.vTake.pinned small {
-  color: #ffcb6c;
-}
-.vTake.pinned small:before {
-  content: '✓ ';
-}
-.vTake[aria-pressed='true'],
-.vTake:hover {
-  border-color: #ffd589bb;
-  background: #ffbe5f1c;
-  color: #ffd78a;
-}
-.vRow {
-  align-items: center;
-  gap: 0.95em;
-  color: #ffe3b7;
-  margin: 0.9em 0;
-}
-#vu {
-  height: 1.6em;
-  display: flex;
-  gap: 2px;
-  align-items: center;
-  margin-left: auto;
-}
-#vu i {
-  width: 3px;
-  background: #ffcb6c;
-  border-radius: 2px;
-}
-.vBtns {
-  gap: 0.63em;
-}
-.vBtns .solid {
-  margin: 0;
-  flex: 1;
-}
-.vBtns .primary {
-  flex: 2.1;
-}
-.vBottom p {
-  margin: 0.94em 0 0;
-  line-height: 1.6;
-}
-@media (max-width: 580px) {
-  .vGroup {
-    grid-template-columns: repeat(4, 1fr);
-  }
-  .vGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: 3.57em;
-  }
-  .vRole button {
-    font-size: 0.85em;
-  }
-  .vTake {
-    padding: 0.2em 0.5em;
-  }
-  .vBtns .solid {
-    padding: 0 0.2em;
-    font-size: 0.88em;
-  }
-  #vu i {
-    width: 1px;
-  }
-  .vRow {
-    font-size: 0.88em;
-  }
-  .sheet.sheet-voices {
-    padding: 1.42em 1.07em;
-  }
-}
-@media (max-height: 490px) and (min-width: 580px) {
-  .sheet.sheet-voices {
-    width: min(92vw, 62em);
-    padding: 1em 1.41em;
-  }
-  .sheet-voices h2,
-  .sheet-voices .eyebrow {
-    display: none;
-  }
-  .vRole {
-    margin-right: 4.2em;
-  }
-  .vGroup {
-    margin: 0.59em 0;
-  }
-  .vGrid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    max-height: 31vh;
-  }
-  .vRow {
-    margin: 0.44em 0;
-  }
-  .sheet-voices .vBtns button {
-    margin: 0;
-  }
-  .sheet-voices .close {
-    top: 0.74em;
-  }
-}
-
 /* Battle instruments share the same safe-area offsets as the race HUD. */
 .battle #player,
 .free #player,
@@ -442,14 +245,6 @@
 .foe strong {
   color: #ffce72;
 }
-.foe span {
-  font-size: 0.82em;
-  line-height: 1;
-  color: #cbcddf;
-}
-.foe.primed span {
-  color: #ffda84;
-}
 .foe.primed {
   box-shadow:
     inset 0 0 0 1.6px #ff9044,
@@ -562,10 +357,6 @@
 #overlay #controls .pad {
   --ps: clamp(43px, min(14vw, 11.65vh), 81px);
 }
-#controls .pad-chatter {
-  right: calc(var(--pr) + var(--ps) * 2.65);
-  bottom: calc(var(--pb) + var(--ps) * 1.62);
-}
 .battle .pad-paw {
   width: calc(var(--ps) * 1.28);
   height: calc(var(--ps) * 1.28);
@@ -582,24 +373,18 @@
   right: calc(var(--pr) + var(--ps) * 1.52);
   background: #258bccce;
 }
-.battle .pad-boost {
-  bottom: calc(var(--pb) + var(--ps) * 0.41);
-  right: calc(var(--pr) + var(--ps) * 2.67);
-  background: #131932a3;
-}
 .battle .pad-dodge.charging {
   opacity: 0.57;
 }
-.battle .pad-jump {
-  color: white;
-  background: #131932a3;
-  width: var(--ps);
-  height: var(--ps);
-  bottom: calc(var(--pb) + var(--ps) * 1.54);
-  right: calc(var(--pr) + var(--ps) * 0.29);
-}
 .battle .pad-meow {
-  bottom: calc(var(--pb) + var(--ps) * 1.39);
+  bottom: calc(var(--pb) + var(--ps) * 1.48);
+  right: calc(var(--pr) + var(--ps) * 0.91);
+}
+.pad-meow.sounding {
+  background: #30334adc;
+  border-color: #ffcd61;
+  box-shadow: 0 0 0 3px #ffcd614d;
+  color: #ffdc8a;
 }
 @media (max-width: 1100px) {
   .roster {

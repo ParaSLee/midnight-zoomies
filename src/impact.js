@@ -37,11 +37,16 @@ export function profile(c, i, out) {
       0.15 * c.nap;
     sway = swayAt(walk, phase, c.lean, c.aim, slash, groom) - 0.062 * sin(yaw);
   }
+  if (head) length -= 0.087 * (c.act.stand || 0);
   const sn = sin(c.angle),
     cs = cos(c.angle);
   out.x = c.x - sn * length + cs * sway;
   out.z = c.z - cs * length - sn * sway;
   out.y = c.y + mix(head ? 0.35 - 0.043 * run : 0.224, head ? 0.089 : 0.094, c.nap);
+  out.y +=
+    (head ? 0.139 : i === 1 ? 0.12 : -0.016) * (c.act.stand || 0) -
+    0.04 * (c.act.held || 0) -
+    0.083 * (c.act.tuck || 0);
   out.r = radii[i] * (head ? 1 + (width(c) - 1) * 0.51 : width(c));
   return out;
 }

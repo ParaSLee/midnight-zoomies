@@ -8,17 +8,6 @@ import { newTour, offers, route, trophy, skillById, station } from './tour.js';
 
 const names = (list) => list.map((id) => skillById(id).name).join(' · ');
 const namesOf = ['首战', '第二站', '半决赛', '决赛'];
-export function tourDoor(settings) {
-  const { titles, run } = trophy(settings);
-  return (
-    icon(titles ? 'crown' : 'cup') +
-    '<strong>猫王巡回赛</strong><small>' +
-    (run ? '继续第 ' + (run.won + 1) + ' 站' : titles ? '夺冠 ' + titles + ' 次' : '四站闯关 · 自选绝招') +
-    '</small>' +
-    icon('next')
-  );
-}
-
 function stops(run) {
   return (
     '<div class="stops">' +

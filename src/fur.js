@@ -433,6 +433,15 @@ void main(){
   float roots=.929+.071*shell;
   float ao=(.76+.24*smoothstep(.0,.193,p.y))*roots;
   vec3 shade=lightSurface(col,nn,vPos,.017+nose*.36+skinSpec*.113,ao,.47+shell*.23-skinSpec*.29);
+  if(coat==4 && mood<.99){
+    // At grazing angles the guard hairs on a black coat reflect the
+    // window even in shade. Let the central undercoat stay dark.
+    vec3 sky=normalize(vec3(-.52,.82,-.54));
+    float sheen=pow(sat(dot(nn,normalize(v+sky))),8.);
+    float edge=pow(1.-sat(dot(nn,v)),1.76);
+    shade+=vec3(.126,.148,.183)*(.77*sheen+edge*(.31+.96*sat(dot(n,sky))))*
+      (1.-mood)*(.81+clamp(grainLight,-.42,.79)*detail);
+  }
   if(coat==2){
     float gloss=pow(sat(dot(nn,normalize(v+normalize(vec3(-.687,.938,.315))))),23.);
     shade+=vec3(.161,.129,.104)*gloss*(.56+mood*.47);

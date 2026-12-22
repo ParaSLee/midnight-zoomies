@@ -2,24 +2,27 @@ import { canvasFight } from './arena-art.js';
 import { FrameBudget } from './performance.js';
 import { clamp, cos, sin, damp, dampAngle, mod, TAU, PI } from './math.js';
 import { bounds, desk, track, trackMarkers, course, lineZ, mapId, walls } from './level.js';
-import { cats, bristles, expressions, person, reaching, items, itemSpan, kinds } from './tiles.js';
+import { cats, bristles, skills, expressions, person, reaching, items, itemSpan, kinds } from './tiles.js';
 import floor0 from './assets/plan0.webp';
 import floor1 from './assets/plan1.webp';
 import floor2 from './assets/plan2.webp';
 import floor3 from './assets/plan3.webp';
 import { stills } from './stills.js';
 import atlas from './assets/overhead.webp';
+import techniques from './assets/moves.webp';
 import raisedCoats from './assets/bristles.webp';
 
 const floors = [floor0, floor1, floor2, floor3];
 const index = Object.fromEntries(kinds.map((k, i) => [k, i]));
-function load(src) {
+function load(src, priority = 'auto') {
   const image = new Image();
   const ready = new Promise((ok, fail) => {
     image.onload = () => ok(image);
     image.onerror = () => fail(new Error('Cannot decode top view artwork'));
   });
-  image.src = src;
+  image.decoding = 'async';
+  image.fetchPriority = priority;
+  image.src = src.preview || src;
   return ready;
 }
 function spot(stops) {
@@ -36,7 +39,7 @@ function spot(stops) {
 // This renderer receives the same interpolated poses, contacts and commands as
 // the chase camera. Only one room image is decoded at a time. No WebGL calls.
 export class Overhead {
-  constructor(canvas, preset) {
+  constructor(canvas, preset, skin = 0) {
     this.lite = true;
     this.pointer = { x: 0, y: 0 };
     this.canvas = canvas;
@@ -53,21 +56,49 @@ export class Overhead {
       [0.37, '#ffbe50a1'],
       [1, '#ffa73000'],
     ]);
-    this.start = Promise.all([load(atlas), load(raisedCoats), ...stills.map(load)]).then(
-      ([sheet, raised, ...images]) => {
-        this.raised = raised;
-        this.sheet = sheet;
-        this.stills = images;
-      }
-    );
+    this.stills = [];
+    this.initial = skin;
+    this.pending = new Set();
+    this.refinements = [];
+    this.start = Promise.all([
+      this.getSheet('sheet', atlas),
+      this.getSheet('actions', techniques),
+      this.getSheet('raised', raisedCoats),
+      this.preview(skin),
+    ]);
     this.resize();
+  }
+  async preview(id) {
+    if (this.stills[id]) return;
+    this.stills[id] = await load(stills[id], 'high');
+  }
+  async getSheet(key, source) {
+    const img = await load(source);
+    img.scale = source.preview ? 0.5 : 1;
+    this[key] = img;
+    if (!source.preview || navigator.connection?.saveData) return;
+    this.refinements.push({ key, source, img });
+  }
+  async upgrade() {
+    if (this.working || !this.refinements.length) return;
+    this.working = true;
+    while (this.refinements.length) {
+      const { key, img, source } = this.refinements.shift();
+      if (this[key] !== img) continue;
+      try {
+        const hd = await load(source.url, 'low');
+        hd.scale = 1;
+        if (this[key] === img) this[key] = hd;
+      } catch {} // Retain a complete low-resolution sheet on slow networks.
+    }
+    this.working = false;
   }
   async warm() {
     const id = mapId;
     if (this.map === id) return;
-    const [img] = await Promise.all([load(floors[id]), this.start]);
+    await Promise.all([this.getSheet('floor', floors[id]), this.start]);
     this.map = id;
-    this.floor = img;
+    if (__WEB__) this.upgrade();
     this.marks = trackMarkers().map((s) => track(s));
     this.partitions = walls.filter((b) => !b.base && b.h > 1.65);
   }
@@ -93,6 +124,7 @@ export class Overhead {
     edge.addColorStop(1, '#070b1e92');
     this.edge = edge;
     this.lastMenu = -1;
+    this.failedPreview = -1;
   }
   reset() {
     this.markings = null;
@@ -100,6 +132,7 @@ export class Overhead {
     this.snap = true;
     this.pounce = 0;
     this.lastMenu = -1;
+    this.failedPreview = -1;
     this.fx = [];
   }
   effect(e) {
@@ -137,7 +170,16 @@ export class Overhead {
     this.pounce = Math.max(0, this.pounce - dt * 1.521);
     if (this.lastMenu > 0 && t - this.lastMenu < 1 / 24 && !this.pounce) return;
     this.lastMenu = t;
-    const art = this.stills[game.skin],
+    if (this.failedPreview !== game.skin && !this.stills[game.skin] && !this.pending.has(game.skin)) {
+      const id = game.skin;
+      this.pending.add(id);
+      this.preview(id)
+        .catch(() => {
+          this.failedPreview = id;
+        })
+        .finally(() => this.pending.delete(id));
+    }
+    const art = this.stills[game.skin] || this.stills[this.initial],
       portrait = w / h < 1.03;
     const zoom = 1 + 0.037 * sin(this.pounce * PI);
     const sw = (portrait ? Math.max(h * 1.072, w * 1.722) : Math.max(h * 1.78, w)) * zoom,
@@ -159,15 +201,17 @@ export class Overhead {
     const { w, h, y, cols, offset } = sheet,
       c = this.ctx;
     const d = (h * span) / w;
+    const source = sheet === bristles ? this.raised : sheet === skills ? this.actions : this.sheet;
+    const scale = source.scale;
     c.save();
     c.translate(x, z);
     if (angle) c.rotate(-angle);
     c.drawImage(
-      sheet === bristles ? this.raised : this.sheet,
-      (sheet.x || 0) + (id % cols) * w,
-      y + Math.floor(id / cols) * h,
-      w,
-      h,
+      source,
+      ((sheet.x || 0) + (id % cols) * w) * scale,
+      (y + Math.floor(id / cols) * h) * scale,
+      w * scale,
+      h * scale,
       -span / 2,
       -d / 2 + offset,
       span,
@@ -403,6 +447,14 @@ export class Overhead {
     if (game.field && p.out > 0.217 && p.out < 2.02) {
       const j = p.out > 1.842 || p.out < 0.387 ? 14 : 15 + (Math.floor(p.out * 8) % 3);
       this.tile(bristles, bristles.cols * p.id + j, p.x, p.z, p.angle, cats.span * scale);
+    } else if (Math.abs(a.roll) > 0.1 || a.held > 0.14 || a.stand > 0.11 || a.reach > 0.19 || a.tuck > 0.23) {
+      let j = 0;
+      if (Math.abs(a.roll) > 0.1)
+        j = (a.roll < 0 ? 10 : 13) + (Math.abs(a.roll) < 0.78 ? 0 : a.kickL > a.kickR ? 1 : 2);
+      else if (a.held > 0.14) j = a.held > 0.81 && a.stamp < 0.56 ? 9 : 8;
+      else if (a.stand > 0.11) j = a.stand < 0.69 ? 2 : a.left > 0.34 ? 3 : a.right > 0.34 ? 5 : 4;
+      else if (a.reach > 0.19) j = p.ground ? (a.reach > 0.73 ? 7 : 6) : 1;
+      this.tile(skills, skills.cols * p.id + j, p.x, p.z, p.angle, cats.span * scale);
     } else if (p.fluff > 0.469 && p.nap < 0.4 && !p.out) {
       const j =
         p.swipe > 0.042 || raised
@@ -449,13 +501,13 @@ export class Overhead {
           : p;
     const heading = staged ? 0 : race ? track(p.s + 0.294).yaw : game.cameraYaw;
     const portrait = w < h;
-    const target = race && !staged ? (portrait ? 0.615 : 0.632) : 0.542;
+    const target = race && !staged ? (portrait ? 0.615 : 0.632) : game.field && portrait ? 0.461 : 0.542;
     const fast = p.boosting && this.shake;
     const span =
       (staged
         ? 4.12
         : game.field
-          ? duelSpan || game.field.radius * 2.427
+          ? duelSpan || game.field.radius * (portrait ? 2.21 : 2.427)
           : race
             ? portrait
               ? 4.358
@@ -476,7 +528,7 @@ export class Overhead {
     this.z = focus.z;
     this.ox = w * 0.5;
     this.oz = h * target;
-    this.radius = Math.hypot(this.ox, this.oz) / this.scale + 0.22;
+    this.radius = Math.hypot(this.ox, Math.max(this.oz, h - this.oz)) / this.scale + 0.22;
     c.fillStyle = '#131527';
     c.fillRect(0, 0, w, h);
     c.save();

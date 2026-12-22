@@ -1,14 +1,15 @@
+import { motionFields } from '../moves.js';
 import { bed, room, solids } from '../level.js';
 import { clamp } from '../math.js';
 import { fighterFields } from '../battle.js';
 import { activityFields } from '../outing.js';
-import { clips, voiceChoice } from '../voices.js';
+import { clips, rateFor } from '../voices.js';
 import { scorecard } from '../score.js';
 
 // The room owner is the only simulator. A complete render snapshot repairs
 // dropped frames, joins after a reconnect and differences in physics engines.
 // Arrays keep field names off the wire. Quantise transforms, never race times.
-export const version = 4;
+export const version = 5;
 const names = (s) => s.split(' ');
 const scene = names(
   'time elapsed countdown countDigit frenzy noise tv remoteCD loud bump wakeCount evaded allDone staged transition finishTime inspectTime verdictTime wasKeys deadline restoredLap'
@@ -19,6 +20,7 @@ const body = names(
 );
 body.push(...fighterFields);
 const pose = names('age arch pin jaw stamp groom flinch twist blink offer');
+pose.push(...motionFields);
 const claw = names('leg side x y z target clap');
 const person = names(
   'x z yaw sit stand speed cycle turning yawRate motion recoil crouch fooled checking observed observe gesture arm reach hold surprise time target caughtCD hz'
@@ -80,7 +82,7 @@ export function snapshot(g) {
       take(c, body),
       take(c.act, pose),
       c.aim ? take(c.aim, claw) : null,
-      +(c.response?.kind === 'wu'),
+      +(c.response?.kind === 'alert'),
       c.hint ? [obstacle(g, c.hint.ob), quant(c.hint.dist), quant(c.hint.near)] : null,
       c.finish,
     ]),
@@ -123,12 +125,12 @@ export function restore(g, data) {
   g.display = displays[display] || 'clock';
   if (g.restoredLap !== lastLap) g.dynamics.reset();
   for (const c of g.cats) {
-    const [values, act, aim, wu, hint, finish] = cats[c.i];
+    const [values, act, aim, alerted, hint, finish] = cats[c.i];
     assign(c, body, values);
     assign(c.act, pose, act);
     if (aim) assign((c.aim ??= {}), claw, aim);
     else c.aim = null;
-    c.response = wu ? { kind: 'wu' } : null;
+    c.response = alerted ? { kind: 'alert' } : null;
     c.hint = hint && resolve(g, hint[0]) ? { ob: resolve(g, hint[0]), dist: hint[1], near: hint[2] } : null;
     if (!g.robots[c.ride]) c.ride = -1;
     if (!Number.isFinite(finish)) throw new Error('完赛时间无效');
@@ -186,12 +188,9 @@ export function encodeInput(c, down, yaw = 0) {
     (down.jump ? 8 : 0) |
     (down.paw ? 16 : 0) |
     (down.meow ? 32 : 0) |
-    (down.chatter ? 64 : 0) |
     (c.meowHeld ? 128 : 0) |
-    (c.chatterHeld ? 256 : 0) |
     (c.pawHeld ? 512 : 0) |
-    (down.dodge ? 1024 : 0) |
-    (voiceChoice(c.voice) << 11);
+    (down.dodge ? 1024 : 0);
   return [quant(value(c.x)), quant(value(c.z)), bits, quant(Math.atan2(Math.sin(yaw), Math.cos(yaw)))];
 }
 export function readInput(data, previous = {}) {
@@ -207,17 +206,14 @@ export function readInput(data, previous = {}) {
     jump: !!(b & 8) || !!previous?.jump,
     paw: !!(b & 16) || !!previous?.paw,
     meow: !!(b & 32) || !!previous?.meow,
-    chatter: !!(b & 64) || !!previous?.chatter,
     dodge: !!(b & 1024) || !!previous?.dodge,
     meowHeld: !!(b & 128),
-    chatterHeld: !!(b & 256),
     pawHeld: !!(b & 512),
-    voice: voiceChoice(b >>> 11),
   };
 }
 
 const events = names(
-  'step count go jump land hit wake lap fish brush pass frenzy finish trick caught break chain swipe hiss meow keyboard bed answer chorus slap huff stamp spring groom touch chew tease task all award tv scatter spill clink shoe resetProps clap voice damage arena bumpArena sidestep knockout playWin returnBall stolen whistle clash flurry'
+  'step count go jump land hit wake lap fish brush pass frenzy finish trick caught break chain swipe meow keyboard bed slap stamp spring groom touch tease task all award tv scatter spill clink shoe resetProps clap voice damage arena bumpArena sidestep knockout playWin returnBall stolen whistle clash flurry technique'
 );
 const details = names(
   'to points strength angle digit lap rank speed hard rear count skin counter attacker other me on byPaw soft near challenge line rate source amount power armored'
@@ -237,10 +233,10 @@ export function encodeEvent(g, e) {
 
 const actorEvents = new Set(
   names(
-    'step brush swipe meow answer chorus slap huff stamp spring groom touch chew clap voice damage arena bumpArena sidestep knockout playWin returnBall stolen clash flurry'
+    'step brush swipe meow slap stamp spring groom touch clap voice damage arena bumpArena sidestep knockout playWin returnBall stolen clash flurry technique'
   )
 );
-const vocalEvents = new Set(names('slap answer meow chew touch huff voice'));
+const vocalEvents = new Set(names('slap meow touch voice'));
 export function decodeEvent(g, payload) {
   if (!Array.isArray(payload) || payload.length !== 2) return;
   const [code, fields] = payload;
@@ -266,7 +262,7 @@ export function decodeEvent(g, payload) {
     e.p = {};
     assign(e.p, ['x', 'y', 'z'], fields.p);
   } else if (Number.isInteger(fields.p)) e.p = g.cats[fields.p];
-  // A position (e.g. a fish or falling cup) has no coat or speech bubble.
+  // A position (e.g. a fish or falling cup) has no coat or voice.
   // Don't feed one to the animation or sound code in place of a runner.
   if (actorEvents.has(e.type) && !g.cats.includes(e.p)) return;
   if (vocalEvents.has(e.type) && e.skin !== e.p?.id) return;
@@ -274,18 +270,18 @@ export function decodeEvent(g, payload) {
     const clip = Number.isInteger(e.line) && clips[e.line];
     if (
       !clip ||
+      !['meow', 'voice'].includes(e.type) ||
       !g.cats.includes(e.p) ||
       e.p.id !== e.skin ||
-      (clip.role >= 0 && clip.role !== e.skin) ||
       !Number.isFinite(e.rate) ||
-      e.rate < 0.55 ||
-      e.rate > 2
+      e.rate !== rateFor(e.skin, clip) ||
+      e.rate <= 0
     )
       return;
-  } else if (['meow', 'answer', 'voice', 'huff', 'chew'].includes(e.type)) return;
+  } else if (['meow', 'voice'].includes(e.type)) return;
   if (e.type === 'slap' && (!g.cats[e.attacker] || e.p.i === e.attacker)) return;
   if (
-    (e.type === 'clap' || e.type === 'clash' || e.type === 'spring') &&
+    (e.type === 'clap' || e.type === 'clash' || e.type === 'spring' || e.type === 'technique') &&
     (!g.cats[e.other] || e.other === e.p.i)
   )
     return;

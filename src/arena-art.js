@@ -1,3 +1,4 @@
+import { moveThreat } from './moves.js';
 import { items, itemSpan } from './tiles.js';
 import { PI, TAU, sin, cos } from './math.js';
 
@@ -219,8 +220,8 @@ export function canvasFight(view, g, t) {
     c.save();
     c.translate(q.x, q.z);
     c.rotate(-q.angle);
-    if (q.windup > 0 || q.fury >= 100) {
-      circle(c, 0.356, 0.038, q.windup ? '#ff6445' : '#ffad12', -PI + 0.48, -0.48);
+    if (q !== g.player && (q.windup > 0 || q.fury >= 100 || (moveThreat(q) > 0 && moveThreat(q) < 0.38))) {
+      circle(c, 0.356, 0.038, q.windup || q.move ? '#ff6445' : '#ffad12', -PI + 0.48, -0.48);
     }
     if (q.guard > 0.05 || q.puff >= 80) circle(c, 0.316, 0.017, q.puff >= 80 ? '#ddb5ff' : '#b1f2ff');
     c.restore();

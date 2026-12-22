@@ -1,6 +1,6 @@
 import { coats } from './coats.js';
 import { clamp } from './math.js';
-const actions = { Space: 'jump', KeyE: 'paw', KeyF: 'meow', KeyR: 'chatter', KeyQ: 'center' };
+const actions = { Space: 'jump', KeyE: 'paw', KeyF: 'meow', KeyQ: 'center' };
 const specials = new Set([
   'KeyW',
   'KeyD',
@@ -31,6 +31,19 @@ export class Input {
     this.key = new Set();
     this.pointers = new Map();
     this.pad = { x: 0, z: 0 };
+    // Invitations may auto-join before a gesture. Unlock even when the
+    // first interaction is on a passive part of the room or a key in it.
+    const unlock = () => {
+      if (!sound.ctx) sound.unlock();
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true, once: true });
+    window.addEventListener(
+      'touchend',
+      () => {
+        if (sound.ctx?.state !== 'running') sound.unlock();
+      },
+      { capture: true, once: true, passive: true }
+    );
     const down = (e) => {
       if (ui.modal === 'net' || ui.modal === 'scoreboard') {
         if (e.code === 'Escape') command('net-back');
@@ -64,7 +77,7 @@ export class Input {
         return;
       }
       if (e.code === 'Escape' || e.code === 'KeyP') {
-        if (['help', 'settings', 'voices', 'maps', 'mapError'].includes(ui.modal))
+        if (['help', 'settings', 'maps', 'mapError'].includes(ui.modal))
           command(game.mode === 'menu' ? 'close' : 'pause');
         else if (ui.modal === 'poster') command('scores');
         else if (ui.modal === 'invite') command('decline');
@@ -77,10 +90,6 @@ export class Input {
       }
       if (ui.modal === 'result' && e.code === 'Enter') {
         command('restart');
-        return;
-      }
-      if (e.code === 'KeyV' && (!ui.modal || ui.modal === 'pause' || ui.modal === 'voices')) {
-        command(ui.modal === 'voices' ? (game.mode === 'menu' ? 'close' : 'pause') : 'voices');
         return;
       }
       if (ui.modal) return;
@@ -114,6 +123,7 @@ export class Input {
         if (game.mode !== 'menu' && ui.cache && !ui.modal && game.phase !== 'inspect') {
           ui.cache.controls.innerHTML = ui.controls(game.mode === 'race');
           ui.cache.controls.hidden = false;
+          ui.cache.callButton = ui.cache.controls.querySelector('.pad-meow');
           ui.root.classList.add('touch');
         }
       }
@@ -129,11 +139,7 @@ export class Input {
         ) {
           sound.unlock();
           view.pounce = 1;
-          sound.preview(
-            game.skin,
-            this.ui.settings.voice ||
-              [1, 9, 41, 42, 43, 8, 33, 46][(this.audition = (this.audition ?? -1) + 1) % 8]
-          );
+          sound.preview(game.skin);
         }
         return;
       }
@@ -170,7 +176,10 @@ export class Input {
             ui.root.classList.add('steering');
           }
           this.stick(e, state);
-        } else if (['jump', 'meow', 'chatter', 'paw', 'dodge'].includes(name)) game.tap(name);
+        } else if (['jump', 'meow', 'paw', 'dodge'].includes(name)) game.tap(name);
+      } else if (game.field && touch && x > innerWidth * 0.472 && game.phase === 'playing') {
+        target = e.target;
+        this.pointers.set(e.pointerId, { name: 'flick', target, x, y });
       } else if (game.mode === 'free' && game.phase === 'playing' && !this.hold('cam')) {
         target = e.target;
         this.pointers.set(e.pointerId, {
@@ -200,6 +209,10 @@ export class Input {
       const p = this.pointers.get(e.pointerId);
       if (!p || game.paused) return;
       if (p.name === 'stick') this.stick(e, p);
+      if (p.name === 'flick' && !p.jumped && p.y - e.clientY > Math.max(28, Math.abs(p.x - e.clientX))) {
+        p.jumped = true;
+        game.tap('jump');
+      }
       if (p.name === 'cam') {
         const k = p.touch ? clamp(3.4 / Math.min(innerWidth, innerHeight), 0.0056, 0.01) : 0.0052;
         if (p.touch && !p.dragging) {
@@ -286,9 +299,7 @@ export class Input {
         this.hold('boost') ||
         (this.game.mode === 'race' ? z > 0.57 : !!this.pad.extend),
       meowHeld: keys('KeyF') || this.hold('meow'),
-      chatterHeld: keys('KeyR') || this.hold('chatter'),
       pawHeld: keys('KeyE') || this.hold('paw'),
-      voice: this.ui.settings.voice,
       nap: keys('KeyC') || this.hold('nap'),
     };
   }

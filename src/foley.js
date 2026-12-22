@@ -1,3 +1,4 @@
+import { audioBytes } from './audio-data.js';
 import encoded from './assets/foley.mp3';
 import samples from './assets/samples.json';
 import { clamp, cos, sin } from './math.js';
@@ -21,9 +22,7 @@ export class Foley {
     });
   }
   async load() {
-    const raw = atob(encoded);
-    const data = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) data[i] = raw.charCodeAt(i);
+    const data = await audioBytes(encoded);
     const b = await this.ctx.decodeAudioData(data.buffer);
     if (!b || b.duration < 37) throw Error('Incomplete audio bank');
     this.buffer = b;
@@ -94,17 +93,17 @@ export class Foley {
     const free = game.mode !== 'race';
     const rest = game.mode === 'menu';
     const play = active && game.phase !== 'result';
-    const a = play ? (rest ? 0.86 : free ? 0.69 : 0.451) : 0;
+    const a = play ? (rest ? 0.68 : game.field ? 0.16 : free ? 0.54 : 0.398) : 0;
     this.loop(
       'purr',
-      play && (rest || game.player.nap > 0.68) ? 0.281 : 0,
+      play && (rest || (!game.field && !game.player.speak && game.player.nap > 0.68)) ? 0.281 : 0,
       [0.961, 1.101, 0.924, 1.027, 0.876, 1.163][game.skin]
     );
     this.loop('rain', id === 0 ? a * 0.626 : 0, 0.904);
-    this.loop('cicada', id === 1 ? a * 0.087 : 0, 0.966);
+    this.loop('cicada', !game.field && id === 1 ? a * 0.087 : 0, 0.966);
     this.loop(
       'birds',
-      id === 2 ? a * 0.204 : id === 1 ? a * 0.093 : id === 3 ? a * 0.126 : 0,
+      game.field ? 0 : id === 2 ? a * 0.204 : id === 1 ? a * 0.093 : id === 3 ? a * 0.126 : 0,
       id === 1 ? 0.913 : id === 3 ? 0.793 : 1.06
     );
   }

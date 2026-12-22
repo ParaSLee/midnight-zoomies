@@ -1,7 +1,7 @@
 import { maps } from '../level.js';
 import { coats } from '../coats.js';
 import { SocketLink } from './socket.js';
-import { DirectLink } from './peer.js';
+import { DirectLink, roomCode } from './peer.js';
 import { RoomPanel } from './panel.js';
 import { parseRoom, addMember, changeCat, availableModes } from './room.js';
 import { version, snapshot, restore, encodeInput, readInput, encodeEvent, decodeEvent } from './state.js';
@@ -52,16 +52,15 @@ export class Party {
     return ((delay() - this.arrival) * tickRate) / (1000 * interval);
   }
   openInvite() {
-    if (!this.lan) {
-      if (location.hash.startsWith('#MZ3Q')) {
-        const code = location.hash.slice(1);
+    const code = roomCode(location.hash);
+    if (!code) {
+      if (location.hash.startsWith('#MZ3')) {
         setHash('');
-        this.panel.join(code);
+        this.panel.entry('这份旧版邀请已过期，请让房主重新开房');
       }
       return;
     }
-    const code = location.hash.match(/^#room=(\d{6})$/)?.[1];
-    if (!code) return;
+    if (!this.lan) return this.connect(code);
     let token;
     try {
       token = sessionStorage.getItem('mz-seat-' + code);
@@ -90,59 +89,11 @@ export class Party {
       this.leave('无法连接，请检查电脑上的局域网服务');
     }
   }
-  async exchange(kind, fn) {
-    const link = this.link;
-    const run = ++this.generation;
-    const invitation = kind === 'invite';
-    this.panel.busy(invitation ? '正在生成邀请…' : kind === 'accept' ? '正在生成回执…' : '正在直连…');
-    let timer;
-    try {
-      const timeout = new Promise((_, bad) => {
-        timer = setTimeout(() => bad(new Error('直连超时，请尝试用电脑开房')), 12300);
-      });
-      const code = await Promise.race([fn(), timeout]);
-      if (this.generation !== run || this.link !== link || this.panel.page !== 'busy') return;
-      if (code) {
-        this.code = code;
-        this.panel.direct(!invitation);
-      }
-    } catch (e) {
-      if (this.generation !== run || this.link !== link) return;
-      const why = e.name === 'Error' ? e.message : '当前浏览器未能建立直连，请检查联机码或用电脑开房。';
-      if (!this.host) {
-        this.leave();
-        this.panel.join();
-      } else if (kind === 'reply' && link.peers.has(this.pending)) this.panel.direct();
-      else {
-        this.cancelInvite();
-        this.panel.room();
-      }
-      this.panel.directError(why);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  cancelInvite() {
-    this.generation++;
-    if (this.pending) this.link?.drop(this.pending);
-    this.pending = 0;
-    this.code = '';
-  }
   back() {
     const p = this.panel;
-    if (p.page === 'qr') {
-      if (p.previous === 'share') p.share();
-      else p.direct(p.previous === 'answer');
-      if (p.prefill && document.getElementById('netIn')) document.getElementById('netIn').value = p.prefill;
-      return;
-    }
+    if (p.page === 'qr') return p.share();
     if (p.page === 'result') return;
     if (p.page === 'share') {
-      p.room();
-      return;
-    }
-    if (this.host && this.stage === 'lobby' && p.page !== 'lobby') {
-      this.cancelInvite();
       p.room();
       return;
     }
@@ -151,7 +102,7 @@ export class Party {
       return;
     }
     if (p.page === 'busy' && this.loading && this.host) return this.lobby();
-    if (p.page === 'busy' || p.page === 'answer') {
+    if (p.page === 'busy') {
       this.leave();
       p.entry();
       return;
@@ -165,7 +116,6 @@ export class Party {
       case undefined:
         return p.entry();
       case 'help':
-        if (this.pending) this.cancelInvite();
         return p.help();
       case 'back':
         return this.back();
@@ -173,21 +123,15 @@ export class Party {
         return this.leave();
       case 'create':
         if (this.link) return;
-        if (this.lan) return this.connect();
         this.liteInvite = this.ui.lite;
-        this.makeLink();
-        return this.welcome({ id: 0, peers: [0] });
+        return this.connect();
       case 'join':
         return p.join();
       case 'accept': {
-        const text = input();
-        if (!text) return p.note(this.lan ? '请输入六位房间号' : '请粘贴邀请链接或扫码');
-        if (this.lan) {
-          if (!/^\d{6}$/.test(text)) return p.note('房间号是六位数字');
-          return this.connect(text);
-        }
-        const link = this.makeLink();
-        return this.exchange('accept', () => link.accept(text));
+        const code = roomCode(input());
+        if (!code) return p.note('请输入六位房间号或完整邀请链接');
+        if (!this.link) return this.connect(code);
+        return;
       }
       case 'copy':
         return p.copy();
@@ -205,19 +149,7 @@ export class Party {
         return p.share();
       case 'lite':
         this.liteInvite = !this.liteInvite;
-        if (this.lan) return p.share();
-        return p.direct();
-      case 'invite': {
-        if (this.lan || !this.host || this.stage !== 'lobby') return;
-        this.pending = [1, 2, 3].find((i) => !this.members.some((m) => m.id === i));
-        if (!this.pending) return;
-        return this.exchange('invite', () => this.link.invite(this.pending));
-      }
-      case 'reply': {
-        const reply = input();
-        if (!reply) return p.note('请先粘贴朋友的回执或扫码');
-        return this.exchange('reply', () => this.link.reply(reply));
-      }
+        return p.share();
       case 'cat':
         if (this.stage !== 'lobby') return;
         if (this.guest) {
@@ -250,14 +182,13 @@ export class Party {
     this.link?.close();
     this.link = null;
     this.id = null;
-    this.pending = 0;
-    this.code = '';
+    this.signalDown = false;
     this.members = [];
     this.disconnected = this.hostAway = false;
     this.stage = 'idle';
     this.controls.clear();
     this.panel.hide();
-    if (this.lan && location.hash.startsWith('#room=')) setHash('');
+    if (location.hash.startsWith('#room=')) setHash('');
     if (inGame) this.hooks.home();
     if (reason) this.panel.entry(reason);
   }
@@ -272,8 +203,7 @@ export class Party {
   updateRoom() {
     if (this.host) this.announceRoom();
     // Receiving a skin update must not close an invitation being scanned.
-    if (['lobby', 'entry'].includes(this.panel.page) || (this.panel.page === 'busy' && !this.pending))
-      this.panel.room();
+    if (['lobby', 'entry', 'busy'].includes(this.panel.page)) this.panel.room();
   }
   lobby() {
     this.generation++;
@@ -299,7 +229,7 @@ export class Party {
   welcome(m) {
     this.id = m.id;
     this.disconnected = false;
-    if (this.lan) setHash('#room=' + this.link.code);
+    if (this.lan || this.guest) setHash('#room=' + this.link.code);
     if (this.host) {
       if (this.stage === 'idle') {
         const { map, level, laps, skin } = this.settings;
@@ -335,12 +265,9 @@ export class Party {
         if (this.panel.page === 'lobby') this.panel.room();
         this.status();
         return;
-      case 'failed':
-        if (this.pending === m.id) {
-          this.cancelInvite();
-          this.panel.room();
-          this.panel.directError('直连失败。请检查双方是否在同一 Wi-Fi，或换用 Chrome。');
-        }
+      case 'signalling':
+        this.signalDown = !m.online;
+        if (this.panel.page === 'lobby') this.panel.room();
         return;
       case 'joined':
         if (this.guest && m.id === 0) {
@@ -359,10 +286,7 @@ export class Party {
           return;
         }
         const member = this.members.find((u) => u.id === m.id);
-        if (!member) {
-          if (m.id === this.pending) this.receive({ t: 'failed', id: m.id });
-          return;
-        }
+        if (!member) return;
         member.online = false;
         member.left = m.t === 'gone';
         if (this.stage === 'lobby') {
@@ -392,11 +316,7 @@ export class Party {
       if (this.stage === 'lobby') {
         addMember(this.members, id, data.skin);
         if (this.config.mode === 'duel' && this.members.length > 2) this.config.mode = 'battle';
-        if (this.pending === id) {
-          this.pending = 0;
-          this.code = '';
-          this.panel.room();
-        }
+        if (['share', 'qr'].includes(this.panel.page)) this.panel.room();
         this.updateRoom();
         return;
       }
@@ -570,7 +490,7 @@ export class Party {
     return this.remote;
   }
   afterStep() {
-    for (const c of this.remote) if (c) c.jump = c.paw = c.meow = c.chatter = c.dodge = false;
+    for (const c of this.remote) if (c) c.jump = c.paw = c.meow = c.dodge = false;
     if (++this.frame >= interval || this.game.phase !== this.lastPhase) this.publish();
     if (this.game.phase === 'result') this.complete();
   }

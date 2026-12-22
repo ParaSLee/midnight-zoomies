@@ -1,9 +1,9 @@
-// Render a QR with square, integer pixels. Keep the invitation usable
-// via copy even if an unusually long SDP cannot fit into a single QR.
+// The six-digit code remains usable even if a network request fails.
 export async function drawQR(canvas, text) {
-  const { default: QR } = await import('qrcode');
   if (!canvas.isConnected) return;
   try {
+    const { default: QR } = await import('qrcode');
+    if (!canvas.isConnected) return;
     const data = QR.create(text, { errorCorrectionLevel: text.length > 430 ? 'L' : 'M' }).modules;
     const size = data.size,
       scale = Math.max(4, Math.ceil(584 / (size + 8)));

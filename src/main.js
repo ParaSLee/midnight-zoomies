@@ -1,5 +1,4 @@
 import { maps, selectMap, recordKey, bounds } from './level.js';
-import { readyTextures, releaseTextures } from './rig.js';
 import { validSkin, coats } from './coats.js';
 import { Game } from './game.js';
 import { FrameBlend } from './interpolate.js';
@@ -17,16 +16,17 @@ import { scorePoster, copyFight, invite } from './scorecard.js';
 import { tourPanel } from './tour-ui.js';
 import { proceed, settle } from './tour.js';
 import { inArena, scoreBattle } from './battle.js';
-import { voicePanel, chooseVoice } from './voice-ui.js';
-import { voiceChoice, resumeCalls } from './voices.js';
+import { resumeCalls } from './voices.js';
+let materials;
+const readyTextures = () => materials?.readyTextures() || Promise.resolve();
 const storeKey = 'midnight-zoomies.v1';
+const quick = window.quickMenu;
 const query = new URLSearchParams(location.search);
 const challenge = readChallenge(query.get('fight'));
 const phone = matchMedia('(pointer:coarse)').matches || (navigator.maxTouchPoints > 0 && innerWidth < 1100);
 const settings = {
   sound: true,
   music: true,
-  voice: 0,
   classic: false,
   muted: false,
   night: true,
@@ -47,7 +47,6 @@ try {
     }
   }
 } catch {}
-settings.voice = voiceChoice(settings.voice);
 settings.map = clamp(Math.round(settings.map), 0, maps.length - 1);
 settings.skin = clamp(Math.round(settings.skin), 0, coats.length - 1);
 // Opening a character link previews that cat without replacing a returning
@@ -61,6 +60,9 @@ settings.quality = query.get('quality') === 'low' ? 0 : clamp(Math.round(setting
 if (Array.isArray(settings.records)) settings.records = {};
 const loader = document.querySelector('#load');
 function message(text, retry = false) {
+  const status = document.getElementById('bootStatus');
+  if (status) status.textContent = text;
+  if (retry) loader.hidden = false;
   loader.querySelector('span').textContent = text;
   loader.classList.toggle('error', retry);
   loader.querySelector('button').hidden = !retry;
@@ -80,7 +82,12 @@ async function selectRenderer(game) {
   let canvas = document.querySelector('#view');
   // Trying the actual context catches browser policy, driver block lists and
   // exhausted context slots even if the WebGL2 constructor is still present.
-  if (!__LITE__ && query.get('lite') !== '1' && window.WebGL2RenderingContext) {
+  if (
+    !__LITE__ &&
+    !document.body.classList.contains('lite') &&
+    query.get('lite') !== '1' &&
+    window.WebGL2RenderingContext
+  ) {
     let g;
     try {
       const gl = canvas.getContext('webgl2', {
@@ -89,13 +96,15 @@ async function selectRenderer(game) {
         powerPreference: 'high-performance',
       });
       if (gl && !gl.isContextLost()) {
-        const [{ Graphics }, { Director }, { PhotoMode }] = await Promise.all([
+        const [{ Graphics }, { Director }, { PhotoMode }, rig] = await Promise.all([
           import('./graphics.js'),
           import('./director.js'),
           import('./photo.js'),
+          import('./rig.js'),
         ]);
+        materials = rig;
         g = new Graphics(canvas, settings.quality);
-        const view = new Director(g);
+        const view = new Director(g, __WEB__ ? null : (await import('./owner.js')).Owner);
         message('正在调整光影…');
         view.reset(game);
         await readyTextures();
@@ -106,7 +115,8 @@ async function selectRenderer(game) {
       }
     } catch (e) {
       console.warn('3D renderer unavailable. Starting top view.', e);
-      releaseTextures(new Set());
+      materials?.releaseTextures(new Set());
+      materials = undefined;
       if (g) {
         g.renderer.dispose();
         g.renderer.forceContextLoss();
@@ -120,7 +130,7 @@ async function selectRenderer(game) {
   document.body.classList.add('lite');
   canvas.setAttribute('aria-label', '午夜猫车 · 俯视模式');
   const { Overhead } = await import('./overhead.js');
-  const view = new Overhead(canvas, settings.quality);
+  const view = new Overhead(canvas, settings.quality, quick?.skin ?? settings.skin);
   return { canvas, g: view, view };
 }
 async function main() {
@@ -128,11 +138,26 @@ async function main() {
     const params = new URLSearchParams(location.search);
     if (params.has('map')) settings.map = maps[Number(params.get('map'))] ? Number(params.get('map')) : 0;
   }
+  if (quick) settings.map = quick.map;
   selectMap(settings.map);
   message('正在准备' + maps[settings.map].name + '…');
   const game = new Game();
   const { canvas, g, view, PhotoMode } = await selectRenderer(game);
+  if (g.lite) await g.warm();
+  if (quick) {
+    quick.handoff();
+    settings.skin = quick.skin;
+    if (quick.picked) {
+      preferredSkin = quick.skin;
+      query.delete('cat');
+    }
+    if (quick.changedVolume) {
+      settings.muted = quick.muted;
+      if (!settings.muted && !settings.music && !settings.sound) settings.sound = true;
+    }
+  }
   const sound = new Sound(settings);
+  if (quick?.audio) sound.unlock(quick.audio);
   const sample = new FrameBlend();
   const tape = new Replay();
   let lastResult = null,
@@ -164,6 +189,10 @@ async function main() {
       refresh = 2;
     },
     async prepare(round) {
+      if (view.needsDetail?.(round.mode, false)) {
+        await view.explore(round.mode, false);
+        if (!party.loading) return;
+      }
       reset(round.mode, false, round);
       await readyTextures();
       if (lost || !game.multiplayer) return;
@@ -429,24 +458,35 @@ async function main() {
     );
     refresh = 1;
   }
+  async function startRoaming(mode) {
+    changing = true;
+    const cover = document.createElement('div');
+    cover.className = 'loadingMap';
+    cover.setAttribute('role', 'status');
+    cover.textContent = '正在准备房间…';
+    document.body.append(cover);
+    try {
+      await view.explore(mode, settings.classic);
+      await readyTextures();
+      if (!lost) {
+        g.warm();
+        reset(mode);
+      }
+    } catch {
+      ui.panel('mapError', '<p>场景细节加载失败，请检查网络后重试。</p>', '暂时无法进入房间');
+    } finally {
+      changing = false;
+      cover.remove();
+      previous = performance.now();
+    }
+  }
   function command(cmd) {
     if (changing || lost || view.photo) return;
     if (cmd !== 'pause' || !document.hidden) sound.unlock();
-    if (cmd !== 'volume' && !cmd.startsWith('listen-') && !cmd.startsWith('skin-'))
-      sound.event({ type: 'click' });
+    if (cmd !== 'volume' && !cmd.startsWith('skin-')) sound.event({ type: 'click' });
     const [key, arg] = cmd.split('-');
     if (key === 'net') return party.command(cmd);
     if (party.loading) return;
-    if (ui.modal === 'voices') {
-      if (['listen', 'tab', 'pin', 'shuffle', 'audible'].includes(key))
-        return chooseVoice(ui, key, arg, sound, apply);
-      sound.speech?.stop(-1);
-    }
-    if (key === 'voices' && !game.replay && game.phase !== 'result') {
-      if (game.mode !== 'menu' && ui.modal !== 'pause') command('pause');
-      voicePanel(ui, game, sound);
-      return;
-    }
     if (key === 'photo') return takePhoto();
     if (['laps', 'level', 'music', 'sound', 'shake', 'quality', 'tips', 'night', 'classic'].includes(key)) {
       settings[key] = ['laps', 'level', 'quality'].includes(key) ? Number(arg) : !!Number(arg);
@@ -488,7 +528,7 @@ async function main() {
         const url = new URL(location.href);
         if (view.lite) url.searchParams.delete('lite');
         else url.searchParams.set('lite', '1');
-        if (__LITE__) url.pathname = url.pathname.replace(/lite\.html$/, 'index.html');
+        if (view.lite) url.pathname = url.pathname.replace(/lite\.html$/, 'index.html');
         if (location.href === url.href) location.reload();
         else location.replace(url.href);
         break;
@@ -567,6 +607,9 @@ async function main() {
       case 'duel':
       case 'race':
       case 'free':
+        if (view.needsDetail?.(key, settings.classic)) {
+          return startRoaming(key);
+        }
         reset(key);
         break;
       case 'skin':
@@ -585,7 +628,6 @@ async function main() {
         game.reset('menu', settings.skin, settings.laps, settings.level, settings.map);
         view.reset(game);
         view.pounce = 1;
-        sound.speech?.stop(-1);
         sound.event({ type: 'select', id: settings.skin });
         break;
       case 'restart':
@@ -686,6 +728,7 @@ async function main() {
     time += dt;
   }
   function render(dt) {
+    if (__WEB__) materials?.refineTextures();
     view.frame(sample.sample(game, party.guest && game.multiplayer ? party.alpha : acc / step), time, dt);
     if (view.photo) {
       view.photo.finish(canvas);
@@ -790,7 +833,7 @@ async function main() {
     clearTimeout(recoveryTimer);
     recoveryTimer = setTimeout(showRetry, 11200);
     g.loseDevice();
-    releaseTextures();
+    materials.releaseTextures();
   });
   canvas.addEventListener('webglcontextrestored', () => {
     if (g.lite || !lost) return;
@@ -858,13 +901,14 @@ async function main() {
       },
     };
   }
-  if (g.lite) await g.warm();
+  if (quick && settings.map !== quick.map) await changeMap(quick.map);
   if (!lost) {
     render(0);
     loader.remove();
   }
   previous = performance.now();
   if (challenge && !location.hash && game.mode === 'menu') invite(ui, challenge);
+  else if (quick?.cmd) await command(quick.cmd);
   else party.openInvite();
   window.dispatchEvent(new Event('game-ready'));
   requestAnimationFrame(loop);

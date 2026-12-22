@@ -63,13 +63,13 @@ for (const [map, profile] of maps.entries()) {
     // Follow nearby rivals, then use the circuit as a series of waypoints.
     // The player has no rail assist in this mode.
     for (let k = 0; k < 13 * 90; k++) {
-      const chorus = 'chorus' in g.tasks;
-      if (chorus && g.tasks.chorus < 3 && k % 130 === 0) g.tap('meow');
+      const gather = 'gather' in g.tasks;
+      if (gather && g.tasks.gather < 3 && k % 130 === 0) g.tap('meow');
       if (map === 2 && g.tasks.swat < 3) {
         let q = findTask(g, 'swat');
         tick({ ...(dist(q, c) > 0.48 ? stick(q) : {}), pawHeld: true });
-      } else if (chorus && g.tasks.chorus < 3) {
-        const cat = findTask(g, 'chorus');
+      } else if (gather && g.tasks.gather < 3) {
+        const cat = findTask(g, 'gather');
         tick(dist(cat, c) > 1.26 ? stick(cat, 0.4) : {});
       } else break;
     }
@@ -115,7 +115,7 @@ for (const [map, profile] of maps.entries()) {
         const q = track(s);
         const target = g.props.find((b) => !b.scored && !b.broken && dist(b, q) < 0.985 && b.y < 0.15);
         walk(target || q, 0.252);
-        if (!g.tasks.chorus || g.tasks.chorus < 3) g.tap('meow');
+        if (!g.tasks.gather || g.tasks.gather < 3) g.tap('meow');
       }
     }
 

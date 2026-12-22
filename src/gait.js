@@ -164,7 +164,44 @@ export function pawTarget(
     z = mix(z, -0.391 + 0.117 * cross, f);
     curl = mix(curl, -0.51 * lift - 0.106, press);
   }
+  if (action) {
+    const { stand = 0, reach = 0, tuck = 0, roll = 0, held = 0 } = action;
+    if (stand) {
+      const punch = leg === 0 ? action.left : action.right;
+      if (rear) {
+        x = mix(x, side * 0.085, stand);
+        z = mix(z, 0.1, stand);
+        y = mix(y, 0.022, stand);
+      } else {
+        x = mix(x, side * (0.104 - 0.085 * punch), stand);
+        y = mix(y, 0.32 + 0.051 * punch, stand);
+        z = mix(z, -0.169 - 0.186 * punch, stand);
+        curl = mix(curl, -1.14 + 0.89 * punch, stand);
+      }
+    }
+    if (!rear && reach) {
+      // Spread both paws on approach and curve inwards around the shoulders.
+      x = mix(x, side * (0.15 - 0.091 * reach), reach);
+      y = mix(y, 0.262 - 0.138 * jump, reach);
+      z = mix(z, -0.417, reach);
+      curl = mix(curl, -0.38, reach);
+    }
+    if (tuck) z = mix(z, rear ? 0.085 : -0.253, tuck);
+    if (held && !rear) {
+      z = mix(z, -0.239, held);
+      y = mix(y, 0.137, held);
+    }
+    if (roll) {
+      const f = Math.abs(roll);
+      const kick = leg === 2 ? action.kickL : action.kickR;
+      x = mix(x, side * (rear ? 0.056 : 0.079), f);
+      y = mix(y, rear ? 0.153 - 0.149 * kick : 0.031, f);
+      z = mix(z, rear ? 0.063 - 0.067 * kick : -0.11, f);
+      curl = mix(curl, rear ? -0.75 + 0.59 * kick : -1.14, f);
+    }
+  }
   out.contact =
+    !(Math.abs(action?.roll) > 0.03 || (!rear && (action?.stand > 0.03 || action?.reach > 0.03))) &&
     gait.contact &&
     jump < 0.01 &&
     (!swipe || !swing) &&

@@ -21,7 +21,7 @@ export function createSocial(dev, createRoam) {
   const events = (dev.capturedEvents = []);
   const forward = game.onEvent;
   game.onEvent = (e) => {
-    if (['answer', 'stamp', 'groom', 'slap', 'clap', 'caught', 'touch', 'wake', 'break'].includes(e.type))
+    if (['stamp', 'groom', 'slap', 'clap', 'caught', 'touch', 'wake', 'break'].includes(e.type))
       events.push([e.type, e.kind, shot, +game.time.toFixed(3)]);
     forward(e);
   };

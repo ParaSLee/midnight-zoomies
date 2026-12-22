@@ -1,10 +1,64 @@
 import * as T from 'three';
+import { restoreMesh } from './mesh-delta.js';
 import { inflateSync } from 'three/examples/jsm/libs/fflate.module.js';
 
 const cache = new Map();
 let maxEdge = 4096;
 export function limitTextures(edge) {
   maxEdge = edge;
+}
+function resize(t, image) {
+  t.image = image;
+  const length = Math.max(image.naturalWidth, image.naturalHeight);
+  if (length > maxEdge) {
+    const canvas = document.createElement('canvas');
+    const ratio = maxEdge / length;
+    canvas.width = Math.round(image.naturalWidth * ratio);
+    canvas.height = Math.round(image.naturalHeight * ratio);
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      t.image = canvas;
+    }
+  }
+}
+
+// Cap upgrades to two transfers and one GPU upload per animation frame.
+// Discard an obsolete map's late images without binding them to the new one.
+const uploads = [];
+let inflight = 0,
+  dirty = false;
+const priority = { cat: 10, owner: 9, oak: 8, parquet: 8, stone: 8, tatami: 8, prints: 7, wares: 6 };
+export function refineTextures() {
+  if (uploads.length) {
+    const { src, t, image } = uploads.shift();
+    if (cache.get(src) === t) {
+      // A mip size change needs a new immutable WebGL storage allocation.
+      t.dispose();
+      resize(t, image);
+      t.needsUpdate = true;
+    }
+  }
+  if (!dirty || inflight >= 2 || navigator.connection?.saveData) return;
+  const next = [...cache.entries()].filter(([src, t]) => src.preview && !t.upgrading && t.image?.complete);
+  dirty = next.length > 0;
+  next.sort(([a], [b]) => (priority[b.key] || 0) - (priority[a.key] || 0));
+  for (const [src, t] of next.slice(0, 2 - inflight)) {
+    t.upgrading = true;
+    const image = new Image();
+    image.decoding = 'async';
+    image.fetchPriority = 'low';
+    inflight++;
+    image.onload = () => {
+      inflight--;
+      if (cache.get(src) === t) uploads.push({ src, t, image });
+    };
+    image.onerror = () => {
+      inflight--;
+    };
+    image.src = src.url;
+  }
 }
 export function texture(src, repeat = false) {
   if (cache.has(src)) return cache.get(src);
@@ -18,19 +72,8 @@ export function texture(src, repeat = false) {
     // An embedded WebP may fire load even when a WebView declines decode().
     image.onload = () => {
       image.onload = image.onerror = null;
-      const length = Math.max(image.naturalWidth, image.naturalHeight);
-      if (length > maxEdge) {
-        const canvas = document.createElement('canvas');
-        const ratio = maxEdge / length;
-        canvas.width = Math.round(image.naturalWidth * ratio);
-        canvas.height = Math.round(image.naturalHeight * ratio);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-          t.image = canvas;
-        }
-      }
+      resize(t, image);
+      if (src.preview) dirty = true;
       t.needsUpdate = true;
       resolve(t);
     };
@@ -38,7 +81,7 @@ export function texture(src, repeat = false) {
       cache.delete(src);
       reject(new Error('Texture decode failed'));
     };
-    image.src = src;
+    image.src = src.preview || src;
   });
   cache.set(src, t);
   return t;
@@ -53,10 +96,10 @@ export function releaseTextures(used) {
 export const readyTextures = () => Promise.all(Array.from(cache.values(), (t) => t.ready));
 
 export function bytes(data) {
-  const src = atob(data),
+  const src = atob(data.packed || data),
     a = new Uint8Array(src.length);
   for (let i = 0; i < a.length; ++i) a[i] = src.charCodeAt(i);
-  return inflateSync(a);
+  return restoreMesh(inflateSync(a), data.fields);
 }
 
 export function unpack(data) {

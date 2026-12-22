@@ -166,8 +166,12 @@ export class Cat {
       calico = this.id === 5;
     // A defeated cat tips onto its flank, draws the forepaws up to its
     // chest, pedals the hind legs and rolls back before standing again.
-    const fall = Math.abs(sprawl);
-    const tumble = sprawl * (1.781 + 0.103 * sin(t * 9.9));
+    const grip = action?.roll || 0;
+    const standing = action?.stand || 0;
+    const held = action?.held || 0;
+    const reach = action?.reach || 0;
+    const fall = Math.max(Math.abs(sprawl), Math.abs(grip));
+    const tumble = grip * 1.38 + sprawl * (1.781 + 0.103 * sin(t * 9.9));
     this.root.rotation.z = tumble;
     if (fall) {
       sleep *= 1 - 0.78 * fall;
@@ -175,8 +179,8 @@ export class Cat {
       const shift = sin(tumble) * 0.217;
       this.root.position.x += cos(this.root.rotation.y) * shift;
       this.root.position.z -= sin(this.root.rotation.y) * shift;
-      look -= sprawl * 0.278;
-      up += fall * 0.11;
+      look -= sprawl * 0.278 + grip * 0.49;
+      up += Math.abs(sprawl) * 0.11 - Math.abs(grip) * 0.68;
     }
     const bare = this.id === 2,
       rex = this.id === 3;
@@ -184,7 +188,7 @@ export class Cat {
     const width = build + (calico ? 0.071 : 0) + lift * 0.184;
     const faceWidth = black ? 1.107 : calico ? 1.071 : rex ? 1.048 : 1 + (build - 1) * 0.68;
     const effect = (1 - sleep) * (1 - jump * 0.42);
-    const arch = (action?.arch || 0) * effect;
+    const arch = (action?.arch || 0) * effect * (1 - 0.77 * standing);
     const pin = (action?.pin || 0) * effect;
     const recoil = (action?.flinch || 0) * effect;
     const stamp = (action?.stamp || 0) * effect;
@@ -204,7 +208,10 @@ export class Cat {
     const slash = swipeReach(swipe);
     const brace = aim?.clap ? slash : 0;
     const compression =
-      -0.033 * brace -
+      (action?.tuck || 0) * 0.096 +
+      0.064 * held -
+      0.025 * reach -
+      0.033 * brace -
       0.06 * jump * recoil +
       land * 0.043 +
       stumble * 0.039 +
@@ -212,31 +219,35 @@ export class Cat {
       0.041 * stamp -
       0.012 * arch +
       0.022 * wash;
-    const frontY = mix(
-      0.25 +
-        breath +
-        fast * (-0.009 - 0.029 * cos(f - 0.85)) +
-        0.007 * walk * sin(2 * f - 0.52) -
-        compression -
-        0.012 * jump +
-        0.051 * jump * rise,
-      0.088,
-      sleep
-    );
-    const rearY = mix(
-      0.254 +
-        breath * 0.58 +
-        fast * (0.002 + 0.028 * cos(f - 0.92)) -
-        0.006 * walk * sin(2 * f) -
-        compression * 0.59 -
-        0.009 * jump -
-        0.042 * jump * rise +
-        0.018 * arch -
-        0.024 * recoil,
-      0.104,
-      sleep
-    );
-    const half = backLength(fast, f, jump, sleep, arch, recoil);
+    const frontY =
+      0.168 * standing +
+      mix(
+        0.25 +
+          breath +
+          fast * (-0.009 - 0.029 * cos(f - 0.85)) +
+          0.007 * walk * sin(2 * f - 0.52) -
+          compression -
+          0.012 * jump +
+          0.051 * jump * rise,
+        0.088,
+        sleep
+      );
+    const rearY =
+      -0.016 * standing +
+      mix(
+        0.254 +
+          breath * 0.58 +
+          fast * (0.002 + 0.028 * cos(f - 0.92)) -
+          0.006 * walk * sin(2 * f) -
+          compression * 0.59 -
+          0.009 * jump -
+          0.042 * jump * rise +
+          0.018 * arch -
+          0.024 * recoil,
+        0.104,
+        sleep
+      );
+    const half = backLength(fast, f, jump, sleep, arch, recoil) - 0.039 * standing;
     const spine =
       (frontY + rearY) * 0.5 +
       0.028 * fast * (0.18 - cos(f + 0.82)) -
@@ -253,7 +264,9 @@ export class Cat {
 
     const nod = 0.06 * fast * sin(f - 0.45) + 0.038 * walk * sin(f * 2) + 0.023 * sin(t * 1.65) * (1 - run);
     const pitch =
-      up +
+      up -
+      0.338 * standing -
+      0.346 * held +
       nod -
       (aim ? 0.057 : 0.361) * (swipe ? sin(swipe * PI) : 0) +
       0.329 * jump * rise -
@@ -262,22 +275,28 @@ export class Cat {
       0.06 * sleep;
     const yaw = look + (aim ? -side * 0.195 : 0.086) * slash + 0.12 * lean + 0.15 * sleep;
     const roll = -0.11 * lean + 0.071 * sleep + 0.041 * peek - (action?.twist || 0) * 0.5 + 0.09 * wash;
-    const headY = mix(
-      0.385 +
-        breath +
-        fast * (-0.061 - 0.016 * cos(f - 0.83)) -
-        0.044 * walk -
-        0.061 * jump +
-        0.052 * jump * rise -
-        compression * 0.72 -
-        (aim ? -0.021 : 0.028) * slash -
-        0.026 * recoil +
-        0.054 * jump * recoil +
-        up * 0.032,
-      0.077 + 0.013 * peek,
-      sleep
+    const headY =
+      0.139 * standing +
+      mix(
+        0.385 +
+          breath +
+          fast * (-0.061 - 0.016 * cos(f - 0.83)) -
+          0.044 * walk -
+          0.061 * jump +
+          0.052 * jump * rise -
+          compression * 0.72 -
+          (aim ? -0.021 : 0.028) * slash -
+          0.026 * recoil +
+          0.054 * jump * recoil +
+          up * 0.032,
+        0.077 + 0.013 * peek,
+        sleep
+      );
+    P[4].set(
+      sway - 0.062 * sin(yaw),
+      headY,
+      -headDepth(half, run, jump, sleep, recoil, arch, brace) + 0.048 * standing
     );
-    P[4].set(sway - 0.062 * sin(yaw), headY, -headDepth(half, run, jump, sleep, recoil, arch, brace));
     P[3].lerpVectors(P[0], P[4], 0.54);
     pose(
       M[3],
@@ -372,7 +391,7 @@ export class Cat {
         wrist = P[i + 2],
         foot = P[i + 3];
       pawTarget(paw, leg, phase, speed, run, gallop, jump, rise, sleep, swipe, aim, action);
-      if (fall) {
+      if (sprawl) {
         const kick = 0.5 + 0.5 * sin(time * 15.77 + leg * Math.PI);
         paw.y = mix(paw.y, rear ? 0.041 + 0.112 * kick : 0.124 + 0.031 * kick, fall);
         paw.z = mix(paw.z, rear ? 0.057 + 0.087 * kick : -0.211 + 0.041 * kick, fall);

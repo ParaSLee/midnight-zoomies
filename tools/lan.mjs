@@ -1,5 +1,9 @@
-// Standalone LAN relay. Only serve the two built games, never the checkout,
+// Standalone LAN relay. Only serve the release allowlist, never the checkout,
 // development server, source assets or the local reference photos and movie.
+import { releaseFiles } from './lan-assets.mjs';
+import { gzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
+import { extname } from 'node:path';
 import { createServer } from 'node:http';
 import { randomBytes, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -29,32 +33,63 @@ const write = (client, packet) => {
 
 export async function createLan({ port = 4174, host = '0.0.0.0', grace = 30000, root = folder } = {}) {
   const pages = new Map();
-  for (const name of ['index', 'lite']) {
-    const src = await readFile(resolve(root, name + '.html'), 'utf8');
-    pages.set(
-      '/' + name + '.html',
-      Buffer.from(src.replace('<head>', '<head><meta name="midnight-lan" content="1">'))
-    );
-  }
+  const types = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.mp3': 'audio/mpeg',
+    '.webp': 'image/webp',
+    '.png': 'image/png',
+    '.txt': 'text/plain; charset=utf-8',
+  };
+  // Compress once, then share the result between all seats and reloads.
+  await Promise.all(
+    (await releaseFiles(root)).map(async (name) => {
+      const type = types[extname(name)];
+      let body = await readFile(resolve(root, name));
+      if (name.endsWith('.html')) {
+        body = Buffer.from(
+          body.toString('utf8').replace('<head>', '<head><meta name="midnight-lan" content="1">')
+        );
+      }
+      const compressed = type.startsWith('text/') ? gzipSync(body, { level: 4 }) : null;
+      const etag = 'W/"' + createHash('sha256').update(body).digest('hex').slice(0, 24) + '"';
+      const cache =
+        name.endsWith('.html') || name === 'icon.png' || name === 'licenses.txt'
+          ? 'private, no-cache'
+          : 'private, max-age=86400, immutable';
+      pages.set('/' + name, { body, type, etag, cache, compressed });
+    })
+  );
   pages.set('/', pages.get('/index.html'));
   const hosts = new Set(['localhost', '127.0.0.1', ...addresses()]);
   if (host !== '0.0.0.0') hosts.add(host);
   const rooms = new Map();
   const allowed = (req) => hosts.has(req.headers.host?.split(':')[0]);
   const server = createServer((req, res) => {
-    const body = pages.get(req.url.split('?')[0]);
-    if (!allowed(req) || !body || !['GET', 'HEAD'].includes(req.method)) {
+    const file = pages.get(req.url.split('?')[0]);
+    if (!allowed(req) || !file || !['GET', 'HEAD'].includes(req.method)) {
       res.writeHead(404);
       res.end();
       return;
     }
-    res.writeHead(200, {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Length': body.length,
+    const { type, etag, cache, compressed } = file;
+    const useGzip =
+      compressed &&
+      /(?:^|,)\s*gzip\s*(?:;q=(?!0(?:\.0*)?\s*(?:,|$))[\d.]+\s*)?(?:,|$)/i.test(
+        req.headers['accept-encoding'] || ''
+      );
+    const body = useGzip ? compressed : file.body;
+    const headers = {
+      'Content-Type': type,
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'no-store',
+      'Cache-Control': cache,
+      ETag: etag,
+      Vary: 'Accept-Encoding',
       'Referrer-Policy': 'no-referrer',
-    });
+    };
+    if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
+    if (useGzip) headers['Content-Encoding'] = 'gzip';
+    res.writeHead(200, { ...headers, 'Content-Length': body.length });
     res.end(req.method === 'HEAD' ? undefined : body);
   });
   const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 49152 });
@@ -252,7 +287,7 @@ export async function main(root = folder) {
   process.once('SIGTERM', () => lan.stop());
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  main().catch((e) => {
+  main(process.argv.includes('--site') ? resolve(folder, '.shots/site') : folder).catch((e) => {
     console.error(e.message);
     process.exitCode = 1;
   });

@@ -1,3 +1,4 @@
+import { motionFields } from './moves.js';
 import { swipeDuration } from './gait.js';
 import { angleDiff, clamp, mix } from './math.js';
 
@@ -24,6 +25,7 @@ const catKeys = [
   'lift',
 ];
 const poseKeys = ['age', 'arch', 'pin', 'jaw', 'stamp', 'groom', 'flinch', 'twist', 'blink', 'offer'];
+poseKeys.push(...motionFields);
 const personKeys = ['x', 'z', 'sit', 'stand'];
 const cleanerKeys = ['x', 'z'];
 

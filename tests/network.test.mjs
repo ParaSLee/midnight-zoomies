@@ -4,7 +4,7 @@ import { Game } from '../src/game.js';
 import { FrameBlend } from '../src/interpolate.js';
 import { addMember, changeCat, parseRoom } from '../src/net/room.js';
 import { encodeEvent, decodeEvent, readInput, encodeInput, snapshot, restore } from '../src/net/state.js';
-import { writeCode, readCode } from '../src/net/peer.js';
+import { roomCode } from '../src/net/peer.js';
 import { trackLength, track } from '../src/level.js';
 
 const dt = 1 / 90;
@@ -111,7 +111,10 @@ test('A guest can swat the host, elicit a response and share the household score
   assert.equal(event.p, b.cats[0]);
   assert.ok(b.cats[0].act.flinch > 0);
   for (let i = 0; i < 250; i++) a.step(dt, {}, [null, { meow: i === 118 }]);
-  assert.ok(events.some((e) => e.type === 'answer' && e.p === a.player));
+  assert.ok(events.some((e) => e.type === 'meow' && e.p === other));
+  assert.equal(a.player.listener, other.i);
+  assert.equal(a.player.response.kind, 'alert');
+  assert.equal(a.player.speak, 0);
   assert.equal(a.cards.length, 1);
   a.objective('keys');
   sync();
@@ -221,15 +224,24 @@ test('Each lap reset is applied only once, including when a second seat crosses 
   assert.equal(b.restoredLap, 2);
 });
 
-test('Direct invites are bounded, data-only and distinct from replies', () => {
-  const sdp = 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 09:18:27\r\n';
-  const q = writeCode(3, sdp, 'Q');
-  assert.equal(readCode('https://example.com/midnight-zoomies/#' + q).description.sdp, sdp);
-  assert.equal(readCode(writeCode(1, sdp, 'A'), 'A').id, 1);
-  assert.throws(() => readCode(q, 'A'));
-  assert.throws(() => readCode(writeCode(1, sdp + 'm=video 7000 RTP/AVP 98\r\n', 'Q')));
-  assert.throws(() => readCode(writeCode(1, sdp + 'a'.repeat(23000), 'Q')));
-  assert.throws(() => readCode('abc'.repeat(2500)));
+test('One six-digit code serves typed entry, links and QR without a reply', () => {
+  for (const sample of [
+    '012345',
+    ' 012345 ',
+    '#room=012345',
+    'https://example.com/midnight-zoomies/lite.html#room=012345',
+  ])
+    assert.equal(roomCode(sample), '012345');
+  for (const bad of [
+    '1234',
+    '1234567',
+    '#room=123456x',
+    'MZ3A1.foo',
+    'mat=666666',
+    'javascript:void(0)#room=111111',
+    'https://example.org/' + '0'.repeat(1100) + '#room=999999',
+  ])
+    assert.equal(roomCode(bad), '');
 });
 
 test('Two real players can meet paw to paw. A late or out-of-reach guest cannot force a high five', () => {

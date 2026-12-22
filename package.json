@@ -1,6 +1,6 @@
 {
   "name": "midnight-zoomies",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "private": true,
   "type": "module",
   "description": "午夜猫车 · 猫咪大乱斗、猫王巡回赛与好友联机",
@@ -12,19 +12,25 @@
     "record": "node tools/record.mjs",
     "preview": "node tools/preview.mjs",
     "benchmark": "node tools/benchmark.mjs",
-    "lan": "node tools/lan.mjs",
-    "pack:lan": "npm run build && node tools/pack-lan.mjs",
-    "test:lan": "npm run build && node --test tests/multiplayer.e2e.mjs"
+    "lan": "npm run build:site && node tools/lan.mjs --site",
+    "pack:lan": "npm run build:site && node tools/pack-lan.mjs",
+    "test:lan": "npm run build && npm run build:site && node --test tests/multiplayer.e2e.mjs",
+    "build:site": "node tools/site.mjs",
+    "test:site": "npm run build:site && node --test tests/site.e2e.mjs",
+    "release": "npm run build && npm run pack:lan && node tools/publish-files.mjs"
   },
   "dependencies": {
     "cannon-es": "0.20.0",
     "jsqr": "1.4.0",
+    "peerjs": "1.5.5",
     "qrcode": "1.5.4",
     "three": "0.180.0",
     "ws": "8.23.3"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "playwright-core": "1.58.2"
+    "meshoptimizer": "0.25.0",
+    "playwright-core": "1.58.2",
+    "sharp": "0.34.5"
   }
 }
